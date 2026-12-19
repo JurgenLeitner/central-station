@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Central Station
+GenericName=Mail
+Comment=One window for your Gmail, IMAP and Tuta accounts
+Exec=/usr/bin/central-station %U
+Icon=central-station
+Terminal=false
+Type=Application
+Categories=Network;Email;
+MimeType=x-scheme-handler/mailto;
+StartupWMClass=central-station
+Keywords=mail;email;gmail;imap;tuta;

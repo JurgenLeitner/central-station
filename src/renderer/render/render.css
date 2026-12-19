@@ -1,0 +1,134 @@
+/* Central Station attachment render frame. Isolated origin; no bridge to the app. */
+
+@font-face {
+    font-family: "Inter CS";
+    src: url("../../fonts/inter-latin-wght-normal.woff2") format("woff2");
+    font-weight: 100 900;
+    font-style: normal;
+}
+:root {
+    --c-reader: #fffdf9; --c-chrome: #f6f1ea; --c-elevated: #ffffff; --c-text: #2b2522; --c-text-weak: #6b625c; --c-text-hint: #8d847d;
+    --c-border: #e3dbd2; --c-border-weak: #eee7df; --c-accent: #a64f2a; --c-accent-soft: #f4e2d8; --c-weak: #efe8e0;
+    --mono: ui-monospace, "Cascadia Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace;
+    color-scheme: light;
+}
+:root[data-mode="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font: 400 14px/1.5 "Inter CS", system-ui, "Segoe UI", sans-serif; background: var(--c-reader); color: var(--c-text); overflow: hidden; }
+.root { position: absolute; inset: 0; overflow: auto; }
+.root.no-scroll { overflow: hidden; }
+.zoom { transform-origin: 0 0; }
+
+::highlight(cs-find) { background: color-mix(in oklab, var(--c-accent) 28%, transparent); color: inherit; }
+::highlight(cs-find-current) { background: #ffb02e; color: #000; }
+
+/* ---------------------------------------------------------------- text */
+pre.text {
+    margin: 0; padding: 20px 24px 40px;
+    font: 13px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+    tab-size: 4; user-select: text;
+}
+
+/* ---------------------------------------------------------------- tables (sheets, CSV) */
+.sheet-wrap { position: absolute; inset: 0 0 38px 0; overflow: auto; }
+.sheet-wrap.no-tabs { bottom: 0; }
+table.grid { border-collapse: separate; border-spacing: 0; font-size: 13px; user-select: text; }
+table.grid th, table.grid td {
+    border-right: 1px solid var(--c-border-weak); border-bottom: 1px solid var(--c-border-weak);
+    padding: 3px 8px; white-space: pre; max-width: 480px; overflow: hidden; text-overflow: ellipsis; vertical-align: top;
+}
+table.grid thead th { position: sticky; top: 0; z-index: 2; background: var(--c-chrome); color: var(--c-text-weak); font-weight: 600; text-align: center; }
+table.grid tbody th { position: sticky; left: 0; z-index: 1; background: var(--c-chrome); color: var(--c-text-hint); font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
+table.grid thead th:first-child { left: 0; z-index: 3; }
+table.grid td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.grid.header-row tbody tr:first-child td { font-weight: 600; background: color-mix(in oklab, var(--c-chrome) 60%, var(--c-reader)); }
+.tabs {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 38px;
+    display: flex; gap: 2px; align-items: stretch; overflow-x: auto;
+    padding: 0 8px; background: var(--c-chrome); border-top: 1px solid var(--c-border-weak);
+}
+.tabs button {
+    border: 0; padding: 0 14px; background: transparent; color: var(--c-text-weak); font: inherit; font-size: 13px; cursor: pointer;
+    border-top: 2px solid transparent; white-space: nowrap;
+}
+.tabs button:hover { color: var(--c-text); }
+.tabs button[aria-selected="true"] { color: var(--c-accent); border-top-color: var(--c-accent); background: var(--c-reader); font-weight: 600; }
+
+/* ---------------------------------------------------------------- images & media */
+.image-stage { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+.image-stage img {
+    display: block; max-width: none; image-rendering: auto;
+    background-color: #fff;
+    background-image: linear-gradient(45deg, #e9e9e9 25%, transparent 25%), linear-gradient(-45deg, #e9e9e9 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e9e9e9 75%), linear-gradient(-45deg, transparent 75%, #e9e9e9 75%);
+    background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    box-shadow: 0 2px 16px rgba(0, 0, 0, .12);
+}
+.media-stage { height: 100%; display: grid; place-items: center; padding: 24px; background: var(--c-chrome); }
+.media-stage video { max-width: 100%; max-height: 100%; background: #000; border-radius: 8px; }
+.media-stage audio { width: min(640px, 100%); }
+
+/* ---------------------------------------------------------------- docx */
+.docx-host { min-height: 100%; background: var(--c-chrome); }
+.docx-host .docx-wrapper { background: transparent !important; padding: 24px !important; }
+.docx-host .docx-wrapper > section.docx { box-shadow: 0 2px 16px rgba(0, 0, 0, .14) !important; margin-bottom: 24px !important; color: #000; }
+
+/* ---------------------------------------------------------------- pptx */
+.slides { padding: 24px; display: grid; gap: 24px; justify-items: center; background: var(--c-chrome); min-height: 100%; }
+.slide-label { justify-self: start; color: var(--c-text-hint); font-size: 12px; margin: 0 0 -16px; }
+.slide { position: relative; overflow: hidden; background: #fff; color: #222; box-shadow: 0 2px 16px rgba(0, 0, 0, .14); font-family: Calibri, "Carlito", "Segoe UI", Arial, sans-serif; }
+.slide .shp { position: absolute; overflow: visible; transform-origin: 50% 50%; }
+.slide .shp > svg.geom { position: absolute; left: 0; top: 0; overflow: visible; }
+.slide .shp > svg.chart { position: absolute; left: 0; top: 0; font-family: inherit; }
+.slide .txt { position: absolute; inset: 0; display: flex; flex-direction: column; overflow: visible; box-sizing: border-box; }
+.slide .txt p { margin: 0; overflow-wrap: break-word; }
+.slide .txt .bullet { padding-right: .35em; }
+.slide .shp.pic { overflow: hidden; }
+.slide .shp.pic img { display: block; width: 100%; height: 100%; object-fit: fill; }
+.slide .shp.missing { display: grid; place-items: center; background: repeating-linear-gradient(45deg, #f3f3f3 0 8px, #e9e9e9 8px 16px); color: #888; font-size: 11px; }
+.slide .shp.tbl table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.slide .shp.tbl td { padding: 0; }
+.slide .shp.tbl .txt { position: static; display: block; }
+
+/* ---------------------------------------------------------------- archives */
+.archive { padding: 20px 24px 40px; }
+.archive h2 { margin: 0 0 4px; font-size: 16px; }
+.archive p { margin: 0 0 14px; color: var(--c-text-weak); }
+.archive table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.archive th { text-align: left; color: var(--c-text-weak); font-weight: 600; border-bottom: 1px solid var(--c-border); padding: 6px 8px; position: sticky; top: 0; background: var(--c-reader); }
+.archive td { padding: 5px 8px; border-bottom: 1px solid var(--c-border-weak); }
+.archive td.n { font-variant-numeric: tabular-nums; text-align: right; color: var(--c-text-weak); white-space: nowrap; }
+.archive .dir { color: var(--c-text-weak); font-weight: 600; }
+
+/* ---------------------------------------------------------------- html */
+iframe.html-doc { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+
+/* ---------------------------------------------------------------- pdf */
+.pdf-container { position: absolute; inset: 0; overflow: auto; background: var(--c-chrome); }
+.pdf-container .pdfViewer .page { box-shadow: 0 2px 14px rgba(0, 0, 0, .14); }
+.password { position: absolute; inset: 0; display: grid; place-items: center; }
+.password form { display: grid; gap: 10px; width: min(360px, 90%); padding: 24px; border-radius: 12px; background: var(--c-elevated); border: 1px solid var(--c-border-weak); }
+.password input { height: 32px; padding: 0 10px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-reader); color: var(--c-text); font: inherit; }
+.password button { height: 32px; border: 0; border-radius: 8px; background: var(--c-accent); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.password .err { color: #b3261e; font-size: 13px; }
+
+/* Word markup: tracked changes in the author's colour, comments as numbered markers. */
+.docx-host:not(.markup-off) ins, .docx-host:not(.markup-off) ins * { text-decoration: underline !important; color: var(--chg, #c0392b) !important; }
+.docx-host:not(.markup-off) del, .docx-host:not(.markup-off) del * { text-decoration: line-through !important; color: var(--chg, #c0392b) !important; }
+.docx-host ins { text-decoration: none; }
+.docx-host .docx-comment-ref {
+    display: inline-block; min-width: 1.4em; padding: 0 .35em; margin: 0 .15em; border-radius: .7em;
+    background: #f5c542; color: #3b2f00; font: 600 .72em/1.45 "Inter CS", system-ui, sans-serif;
+    text-align: center; vertical-align: super; cursor: pointer; text-indent: 0;
+}
+.docx-host .docx-comment-popover {
+    color: #222; background: #fffbe8; border: 1px solid #e8d48a; border-radius: 8px; padding: .5rem .7rem;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font: 400 12px/1.45 "Inter CS", system-ui, sans-serif; text-indent: 0;
+    white-space: normal; text-align: left;
+}
+.docx-host .docx-comment-popover p { margin: .2em 0 0; }
+.docx-host .docx-comment-author { font-weight: 600; }
+.docx-host .docx-comment-date { color: #776; font-size: 11px; }
+.docx-host .docx-comment-ref.pinned ~ .docx-comment-popover, .docx-host .docx-comment-ref:focus ~ .docx-comment-popover { display: block; }
+::highlight(docx-comments) { background-color: rgba(245, 197, 66, .38); }
+.docx-host.markup-off del, .docx-host.markup-off .docx-comment-ref, .docx-host.markup-off .docx-comment-popover { display: none !important; }

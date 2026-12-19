@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Central Station</title>
+    <link rel="stylesheet" href="shell.css">
+    <script type="module" src="shell.js"></script>
+</head>
+<body>
+<header class="titlebar" id="titlebar">
+    <div class="tb-left">
+        <div class="brand" aria-hidden="true">
+            <span class="brand-mark" id="brand-mark"></span>
+            <span class="brand-name">Central Station</span>
+        </div>
+        <span class="tb-divider" aria-hidden="true"></span>
+        <div class="tb-view" aria-live="polite">
+            <span class="tb-view-label" id="tb-view-label"></span>
+            <span class="tb-count" id="tb-count" hidden></span>
+        </div>
+    </div>
+    <div class="tb-right">
+        <button class="status-chip warn no-drag" id="chip-offline" hidden title="No internet connection">Offline</button>
+        <button class="status-chip warn no-drag" id="chip-storage" hidden title="Storage allowance exceeded">Storage</button>
+        <button class="icon-btn no-drag" id="btn-reload" title="Check for new mail (F5)" aria-label="Check for new mail"></button>
+        <button class="icon-btn no-drag" id="btn-theme" title="Switch light / dark (Ctrl+Shift+L)" aria-label="Switch light or dark theme"></button>
+        <button class="icon-btn no-drag" id="btn-settings" title="Settings (Ctrl+,)" aria-label="Settings"></button>
+    </div>
+    <div class="progress" id="progress" aria-hidden="true"><span></span></div>
+</header>
+
+<main class="stage" id="stage">
+    <section class="mail" id="mail">
+        <nav class="col-accounts" id="col-accounts" aria-label="Accounts"></nav>
+        <div class="splitter s1" id="split-1" role="separator" aria-orientation="vertical" title="Drag to resize. Double-click to reset."></div>
+        <section class="col-list" id="col-list" aria-label="Messages"></section>
+        <div class="splitter s2" id="split-2" role="separator" aria-orientation="vertical" title="Drag to resize. Double-click to reset."></div>
+        <section class="col-reader" id="col-reader" aria-label="Preview"></section>
+        <section class="web-host" id="web-host" aria-label="Web account"><div class="web-placeholder">Loading…</div></section>
+    </section>
+
+    <section class="settings" id="settings" hidden aria-label="Settings">
+        <nav class="settings-nav" id="settings-nav" aria-label="Settings sections"></nav>
+        <div class="settings-body" id="settings-body" tabindex="-1"></div>
+    </section>
+</main>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

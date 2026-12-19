@@ -1,0 +1,185 @@
+// Integration test: the IMAP/SMTP provider against a local scriptable IMAP server
+// (hoodiecrow-imap) and SMTP server (smtp-server), both over TLS with a throw-away
+// certificate. Runs on Linux and macOS (needs openssl); skipped elsewhere.
+import assert from "node:assert/strict";
+import {execFileSync, spawnSync} from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {test} from "node:test";
+
+const require = createRequire(import.meta.url);
+const dist = path.resolve(import.meta.dirname, "..", "..", "dist", "main");
+
+// Re-run this file with the test certificate trusted (Node reads NODE_EXTRA_CA_CERTS only at start-up).
+if (!process.env["CS_IMAP_TEST_CHILD"]) {
+    const hasOpenssl = spawnSync("openssl", ["version"]).status === 0;
+    test("IMAP integration", {skip: !hasOpenssl && "openssl not available"}, () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-imap-"));
+        execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", path.join(dir, "key.pem"), "-out", path.join(dir, "cert.pem")], {stdio: "ignore"});
+        const r = spawnSync(process.execPath, ["--test", import.meta.filename], {
+            env: {...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "NODE_TEST_CONTEXT")), CS_IMAP_TEST_CHILD: dir, NODE_EXTRA_CA_CERTS: path.join(dir, "cert.pem")},
+            encoding: "utf8",
+        });
+        fs.rmSync(dir, {recursive: true, force: true});
+        if (r.status !== 0) assert.fail(`${r.stdout}\n${r.stderr}`);
+    });
+} else {
+    const dir = process.env["CS_IMAP_TEST_CHILD"];
+    const credentials = {key: fs.readFileSync(path.join(dir, "key.pem")), cert: fs.readFileSync(path.join(dir, "cert.pem"))};
+    const hoodiecrow = require("hoodiecrow-imap");
+    const {SMTPServer} = require("smtp-server");
+    const {ImapProvider} = require(path.join(dist, "providers", "imap.js"));
+    const {buildMessage, parseMessage} = require(path.join(dist, "mime.js"));
+
+    const msg = (from, subject, body, extra = "") =>
+        `From: ${from}\r\nTo: Test User <testuser@example.com>\r\nSubject: ${subject}\r\nDate: Thu, 17 Dec 2026 10:00:00 +0000\r\nMessage-ID: <${Math.random().toString(36).slice(2)}@example.com>\r\nMIME-Version: 1.0\r\n${extra}Content-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`;
+
+    const imap = hoodiecrow({
+        secureConnection: true,
+        credentials,
+        plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS"],
+        storage: {
+            INBOX: {
+                messages: [
+                    {raw: msg("Alice <alice@example.com>", "Hello one", "First message"), flags: ["\\Seen"]},
+                    {raw: msg("Bob <bob@example.com>", "Hello two", "Second message")},
+                    {raw: msg("Carol <carol@example.com>", "Hello three", "Third message")},
+                ],
+            },
+            "": {
+                separator: "/",
+                folders: {
+                    Sent: {"special-use": "\\Sent", messages: []},
+                    Drafts: {"special-use": "\\Drafts", messages: []},
+                    Trash: {"special-use": "\\Trash", messages: []},
+                },
+            },
+        },
+    });
+    const sent = [];
+    const smtp = new SMTPServer({
+        secure: true,
+        ...credentials,
+        authOptional: false,
+        onAuth: (auth, _s, cb) => (auth.username === "testuser" && auth.password === "testpass" ? cb(null, {user: "testuser"}) : cb(new Error("Invalid login"))),
+        onData: (stream, session, cb) => {
+            const chunks = [];
+            stream.on("data", (c) => chunks.push(c));
+            stream.on("end", () => {
+                sent.push({to: session.envelope.rcptTo.map((r) => r.address), raw: Buffer.concat(chunks).toString()});
+                cb();
+            });
+        },
+        logger: false,
+    });
+
+    const listen = (srv) => new Promise((resolve) => srv.listen(0, "127.0.0.1", () => resolve(srv.server.address().port)));
+    const imapPort = await new Promise((resolve) => imap.listen(0, "127.0.0.1", () => resolve(imap.server.address().port)));
+    const smtpPort = await listen(smtp);
+
+    const settings = {imapHost: "localhost", imapPort, imapSecurity: "tls", smtpHost: "localhost", smtpPort, smtpSecurity: "tls", username: "testuser", saveSent: true, folders: {sent: "", drafts: "", trash: ""}};
+    const provider = new ImapProvider("acc1", "testuser@example.com", "Test User", settings, "testpass");
+
+    test.after(async () => {
+        await provider.close();
+        imap.close?.();
+        smtp.close();
+    });
+
+    test("verifies IMAP and SMTP", async () => {
+        await provider.verify();
+    });
+
+    test("rejects a wrong password", async () => {
+        const bad = new ImapProvider("acc2", "testuser@example.com", "", settings, "nope");
+        await assert.rejects(bad.verify(), (e) => e.name === "AuthError");
+        await bad.close();
+    });
+
+    test("counts and lists the inbox newest first", async () => {
+        const c = await provider.counts();
+        assert.equal(c.inbox.total, 3);
+        assert.equal(c.inbox.unread, 2);
+        const page = await provider.list("inbox", null, "");
+        assert.deepEqual(page.items.map((m) => m.subject), ["Hello three", "Hello two", "Hello one"]);
+        assert.equal(page.items[2].unread, false);
+        assert.equal(page.items[0].from[0].address, "carol@example.com");
+    });
+
+    test("searches", async () => {
+        const page = await provider.list("inbox", null, "two");
+        assert.deepEqual(page.items.map((m) => m.subject), ["Hello two"]);
+    });
+
+    test("fetches and parses a message", async () => {
+        const page = await provider.list("inbox", null, "");
+        const raw = await provider.fetchRaw("inbox", page.items[1].id);
+        const parsed = await parseMessage(raw);
+        assert.equal(parsed.subject, "Hello two");
+        assert.match(parsed.text, /Second message/);
+    });
+
+    test("marks read and unread", async () => {
+        const page = await provider.list("inbox", null, "");
+        await provider.setUnread("inbox", [page.items[0].id], false);
+        assert.equal((await provider.counts()).inbox.unread, 1);
+        await provider.setUnread("inbox", [page.items[0].id], true);
+        assert.equal((await provider.counts()).inbox.unread, 2);
+    });
+
+    test("moves to Trash, restores and deletes forever", async () => {
+        const page = await provider.list("inbox", null, "");
+        const id = page.items.find((m) => m.subject === "Hello one").id;
+        await provider.trash("inbox", [id]);
+        let c = await provider.counts();
+        assert.equal(c.inbox.total, 2);
+        assert.equal(c.trash.total, 1);
+        const trash = await provider.list("trash", null, "");
+        await provider.restore([trash.items[0].id]);
+        c = await provider.counts();
+        assert.equal(c.inbox.total, 3);
+        assert.equal(c.trash.total, 0);
+        const again = (await provider.list("inbox", null, "")).items.find((m) => m.subject === "Hello one").id;
+        await provider.trash("inbox", [again]);
+        const t2 = await provider.list("trash", null, "");
+        await provider.deleteForever("trash", [t2.items[0].id]);
+        assert.equal((await provider.counts()).trash.total, 0);
+    });
+
+    test("saves, replaces and deletes a draft", async () => {
+        const data = {accountId: "acc1", to: "dave@example.com", cc: "", bcc: "", subject: "Draft one", html: "<p>Hi</p>", text: "Hi", plain: false, attachments: [], inReplyTo: "", references: [], draftId: null};
+        const built = await buildMessage(data, {name: "Test User", address: "testuser@example.com"}, true);
+        const id1 = await provider.saveDraft(built.raw, null);
+        assert.ok(id1);
+        const built2 = await buildMessage({...data, subject: "Draft two"}, {name: "Test User", address: "testuser@example.com"}, true);
+        const id2 = await provider.saveDraft(built2.raw, id1);
+        const drafts = await provider.list("drafts", null, "");
+        assert.deepEqual(drafts.items.map((m) => m.subject), ["Draft two"]);
+        assert.equal(drafts.items[0].id, id2);
+        await provider.deleteDraft(id2);
+        assert.equal((await provider.list("drafts", null, "")).items.length, 0);
+    });
+
+    test("sends over SMTP and keeps a copy in Sent", async () => {
+        const data = {accountId: "acc1", to: "Erin <erin@example.com>", cc: "frank@example.com", bcc: "grace@example.com", subject: "Sent test", html: "<p>Hello <b>Erin</b></p>", text: "Hello Erin", plain: false, attachments: [{name: "note.txt", mime: "text/plain", data: new Uint8Array(Buffer.from("attached"))}], inReplyTo: "", references: [], draftId: null};
+        const built = await buildMessage(data, {name: "Test User", address: "testuser@example.com"}, false);
+        await provider.send({raw: built.raw, recipients: built.recipients, from: "testuser@example.com"});
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].to.sort(), ["erin@example.com", "frank@example.com", "grace@example.com"]);
+        assert.doesNotMatch(sent[0].raw, /^Bcc:/im, "Bcc must not be in the sent headers");
+        const sentList = await provider.list("sent", null, "");
+        assert.deepEqual(sentList.items.map((m) => m.subject), ["Sent test"]);
+        assert.equal(sentList.items[0].hasAttachments, true);
+    });
+
+    test("empties Trash", async () => {
+        const page = await provider.list("inbox", null, "");
+        await provider.trash("inbox", page.items.map((m) => m.id));
+        assert.equal((await provider.counts()).trash.total, page.items.length);
+        assert.ok(page.items.length > 0);
+        await provider.emptyTrash();
+        assert.equal((await provider.counts()).trash.total, 0);
+    });
+}

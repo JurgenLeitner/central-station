@@ -1,0 +1,103 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # Unit tests plus the IMAP/SMTP provider against local test servers.
+      - run: npm test
+      # The real app against local IMAP and SMTP servers, with a throw-away profile.
+      - name: End-to-end tests
+        run: xvfb-run -a node test/e2e/run.mjs
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: test-screenshots
+          path: test/.artifacts/*.png
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+  windows:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Unit tests
+        shell: bash
+        run: npm run build && node --test test/unit/*.test.mjs
+      - run: npx electron-builder --win nsis portable
+        env:
+          ELECTRON_BUILDER_PUBLISH: never
+      - name: Checksums
+        shell: bash
+        run: cd release && sha256sum *.exe > SHA256SUMS-windows.txt && cat SHA256SUMS-windows.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows-packages
+          path: |
+            release/*.exe
+            release/SHA256SUMS-windows.txt
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Central Station ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md"
+          gh release upload "$GITHUB_REF_NAME" release/*.exe release/SHA256SUMS-windows.txt --clobber
+
+  linux:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libarchive-tools
+      - run: npm ci
+      - run: npm run dist:linux
+        env:
+          ELECTRON_BUILDER_PUBLISH: never
+      - name: Checksums
+        run: cd release && sha256sum *.AppImage *.pacman *.tar.gz > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux-packages
+          path: |
+            release/*.AppImage
+            release/*.pacman
+            release/*.tar.gz
+            release/SHA256SUMS-linux.txt
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Central Station ${GITHUB_REF_NAME#v}" --notes "See CHANGELOG.md"
+          gh release upload "$GITHUB_REF_NAME" release/*.AppImage release/*.pacman release/*.tar.gz release/SHA256SUMS-linux.txt --clobber

@@ -1,0 +1,44 @@
+{
+  "name": "central-station",
+  "productName": "Central Station",
+  "version": "1.0.0",
+  "description": "Central Station: one light desktop window for several Gmail accounts, other IMAP mail and Tuta",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "author": "Central Station",
+  "homepage": "https://github.com/JurgenLeitner/central-station",
+  "main": "dist/main/index.js",
+  "desktopName": "central-station.desktop",
+  "scripts": {
+    "clean": "node scripts/clean.mjs",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "npm run build && electron . --cs-devtools",
+    "icons": "electron scripts/make-icons.cjs",
+    "test": "npm run build && node --test test/unit/*.test.mjs test/integration/*.test.mjs",
+    "test:e2e": "npm run build && node test/e2e/run.mjs",
+    "dist:win": "npm run build && electron-builder --win nsis portable",
+    "dist:linux": "npm run build && electron-builder --linux AppImage pacman tar.gz"
+  },
+  "dependencies": {
+    "imapflow": "2.15.1",
+    "mailparser": "3.15.6",
+    "nodemailer": "10.6.8",
+    "sanitize-html": "2.19.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@types/node": "^24.0.0",
+    "@types/sanitize-html": "2.16.2",
+    "docx-preview": "0.4.1",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "fflate": "0.8.4",
+    "hoodiecrow-imap": "3.3.1",
+    "pdfjs-dist": "6.5.438",
+    "playwright-core": "1.66.0",
+    "smtp-server": "3.22.1",
+    "typescript": "7.0.2"
+  }
+}

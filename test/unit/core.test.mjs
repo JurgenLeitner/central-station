@@ -1,0 +1,337 @@
+// Unit tests for the main-process and shared logic (compiled modules in dist/).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {test} from "node:test";
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(import.meta.dirname, "..", "..");
+const dist = path.join(root, "dist");
+const load = (p) => require(path.join(dist, p));
+
+const {INVOKE_CHANNELS, EVENT_CHANNELS} = load("shared/ipc.js");
+const {parseRecipients, prefixSubject, formatAddress, isEmail} = load("shared/mail.js");
+const {defaultPrefs, sanitizePrefs, mergePrefs} = load("shared/prefs.js");
+const {THEMES, THEME_IDS, contrastRatio, resolveTokens} = load("shared/themes.js");
+const {cleanHtml, pageFor, MAIL_CSP} = load("main/render.js");
+const {parseMessage, buildMessage} = load("main/mime.js");
+const {replyData, mailtoData, newMessage} = load("main/compose-data.js");
+const {summaryFromGmail, GmailProvider} = load("main/providers/gmail.js");
+const {hasAttachment} = load("main/providers/imap.js");
+const {IMAP_PRESETS} = load("main/providers/presets.js");
+const {parseAddressHeader} = load("main/addresses.js");
+const {signInWithGoogle, GOOGLE_TOKEN_URL} = load("main/oauth.js");
+const {unreadFromTitle} = load("main/webaccounts.js");
+const {isNewerVersion, parseRelease, parseSums} = load("main/updater.js");
+const {decideWebRequest} = load("main/network.js");
+
+// ------------------------------------------------------------------ IPC contract
+
+test("preload allow-list matches the IPC contract", () => {
+    const preload = fs.readFileSync(path.join(root, "src", "preload", "shell.ts"), "utf8");
+    for (const c of [...INVOKE_CHANNELS, ...EVENT_CHANNELS]) assert.ok(preload.includes(`"${c}"`), `preload is missing ${c}`);
+    const listed = [...preload.matchAll(/"([a-z]+:[a-z-]+)"/g)].map((m) => m[1]);
+    for (const c of listed) assert.ok(INVOKE_CHANNELS.includes(c) || EVENT_CHANNELS.includes(c), `preload exposes unknown channel ${c}`);
+});
+
+test("renderers only call channels that exist", () => {
+    const dir = path.join(root, "src", "renderer");
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".ts"))) {
+        const src = fs.readFileSync(path.join(dir, f), "utf8");
+        for (const m of src.matchAll(/invoke(?:<[^>]*>)?\("([a-z]+:[a-z-]+)"/g)) assert.ok(INVOKE_CHANNELS.includes(m[1]), `${f} calls unknown channel ${m[1]}`);
+    }
+});
+
+// ------------------------------------------------------------------ addresses
+
+test("parseRecipients splits, validates and keeps names", () => {
+    const r = parseRecipients(`Ann Example <ann@example.com>, bob@example.org; "Smith, Jo" <jo@example.net>, not-an-address`);
+    assert.deepEqual(
+        r.list.map((a) => a.address),
+        ["ann@example.com", "bob@example.org", "jo@example.net"],
+    );
+    assert.equal(r.list[2].name, "Smith, Jo");
+    assert.deepEqual(r.invalid, ["not-an-address"]);
+    assert.deepEqual(parseRecipients("").list, []);
+    assert.ok(isEmail("a@b.co"));
+    assert.ok(!isEmail("a@b"));
+    assert.equal(formatAddress({name: "Ann", address: "ann@example.com"}), "Ann <ann@example.com>");
+});
+
+test("prefixSubject does not stack prefixes", () => {
+    assert.equal(prefixSubject("Re", "Hello"), "Re: Hello");
+    assert.match(prefixSubject("Re", "RE: Hello"), /^re: hello$/i);
+    assert.match(prefixSubject("Fwd", "Fw: Hello"), /^fwd?: hello$/i);
+    assert.equal(prefixSubject("Fwd", ""), "Fwd: ");
+});
+
+test("parseAddressHeader reads Gmail headers", () => {
+    assert.deepEqual(parseAddressHeader(`"Doe, Jane" <jane@example.com>, x@example.org`), [
+        {name: "Doe, Jane", address: "jane@example.com"},
+        {name: "", address: "x@example.org"},
+    ]);
+});
+
+// ------------------------------------------------------------------ preferences & themes
+
+test("preferences are sanitised and merged", () => {
+    const d = defaultPrefs();
+    assert.equal(d.updates.checkOnStart, true);
+    assert.equal(d.reading.remoteImages, "ask");
+    const bad = sanitizePrefs({appearance: {uiScale: 99, theme: "nope"}, storage: {allowanceMB: -5}, layout: {expanded: [1, "a"]}});
+    assert.ok(bad.appearance.uiScale <= 1.5);
+    assert.equal(bad.appearance.theme, d.appearance.theme);
+    assert.ok(bad.storage.allowanceMB >= 50);
+    const m = mergePrefs(d, {reading: {markReadAfter: 3}, sync: {intervalMinutes: 5}});
+    assert.equal(m.reading.markReadAfter, 3);
+    assert.equal(m.sync.intervalMinutes, 5);
+    assert.equal(m.reading.remoteImages, "ask");
+});
+
+test("every theme has readable text", () => {
+    for (const id of THEME_IDS) {
+        const t = resolveTokens(id, null);
+        for (const bg of ["reader", "list", "sidebar", "elevated"]) assert.ok(contrastRatio(t.text, t[bg]) >= 7, `${id}: text on ${bg}`);
+        assert.ok(contrastRatio(t.textWeak, t.reader) >= 4.5, `${id}: weak text`);
+        assert.ok(contrastRatio(t.accentText, t.accent) >= 4.5, `${id}: accent text`);
+        assert.ok(THEMES[id].name);
+    }
+});
+
+// ------------------------------------------------------------------ message bodies
+
+test("cleanHtml strips scripts, handlers and remote images", () => {
+    const r = cleanHtml(
+        `<p onclick="x()">Hi<script>alert(1)</script></p><img src="https://tracker.example/p.gif"><img src="data:image/png;base64,AAAA"><a href="javascript:alert(1)">x</a><a href="https://example.com">ok</a><iframe src="https://evil"></iframe><form action="https://evil"><input></form>`,
+        false,
+    );
+    assert.doesNotMatch(r.html, /<script|onclick|href="javascript:|<iframe|<form|<input/i);
+    assert.doesNotMatch(r.html, /tracker\.example/);
+    assert.match(r.html, /data:image\/png/);
+    assert.match(r.html, /href="https:\/\/example.com"/);
+    assert.equal(r.blocked, 1);
+    assert.deepEqual(r.remote, []);
+    const allowed = cleanHtml(`<img src="https://img.example/a.png"><img src="https://img.example/b.png">`, true);
+    assert.deepEqual(allowed.remote, ["https://img.example/a.png", "https://img.example/b.png"]);
+    assert.doesNotMatch(allowed.html, /img\.example/, "remote images are inlined by the app, never loaded by the page");
+});
+
+test("mail pages cannot load remote resources even from CSS", () => {
+    const img = MAIL_CSP.split(";").map((s) => s.trim()).find((s) => s.startsWith("img-src"));
+    assert.equal(img, "img-src data:");
+    assert.match(MAIL_CSP, /font-src data:/);
+    assert.match(MAIL_CSP, /frame-ancestors cstation:\/\/app/);
+});
+
+test("mail pages are locked down", () => {
+    assert.match(MAIL_CSP, /default-src 'none'/);
+    assert.match(MAIL_CSP, /script-src 'none'/);
+    const page = pageFor("<p>hello</p>", false, {mode: "dark", text: "#eee", background: "#111", link: "#8af"});
+    assert.match(page, /name="referrer" content="no-referrer"/);
+    assert.match(page, /background:#111/);
+    assert.match(pageFor("<p>x</p>", true, {mode: "dark", text: "#eee", background: "#111", link: "#8af"}), /background:#ffffff/, "HTML mail stays on white paper");
+});
+
+test("parseMessage reads HTML, text and attachments; buildMessage round-trips", async () => {
+    const data = {
+        accountId: "a",
+        to: "Ann <ann@example.com>",
+        cc: "",
+        bcc: "secret@example.com",
+        subject: "Grüße & more",
+        html: "<p>Hello <b>Ann</b></p>",
+        text: "Hello Ann",
+        plain: false,
+        attachments: [{name: "report.pdf", mime: "application/pdf", data: new Uint8Array([37, 80, 68, 70])}],
+        inReplyTo: "<orig@example.com>",
+        references: ["<root@example.com>", "<orig@example.com>"],
+        draftId: null,
+    };
+    const sent = await buildMessage(data, {name: "Me", address: "me@example.com"}, false);
+    assert.deepEqual(sent.recipients.sort(), ["ann@example.com", "secret@example.com"]);
+    assert.doesNotMatch(sent.raw.toString(), /^Bcc:/im);
+    const draft = await buildMessage(data, {name: "Me", address: "me@example.com"}, true);
+    assert.match(draft.raw.toString(), /^Bcc:/im);
+    const p = await parseMessage(sent.raw);
+    assert.equal(p.subject, "Grüße & more");
+    assert.equal(p.from[0].address, "me@example.com");
+    assert.match(p.html, /<b>Ann<\/b>/);
+    assert.equal(p.attachments.length, 1);
+    assert.equal(p.attachments[0].name, "report.pdf");
+    assert.equal(p.inReplyTo, "<orig@example.com>");
+});
+
+test("replies quote the original and address the right people", async () => {
+    const raw = Buffer.from(
+        "From: Bob <bob@example.com>\r\nTo: me@example.com, carol@example.com\r\nCc: dan@example.com\r\nSubject: Plans\r\nMessage-ID: <m1@example.com>\r\nDate: Thu, 17 Dec 2026 10:00:00 +0000\r\nContent-Type: text/plain\r\n\r\nSee you at <noon> & later\r\n",
+    );
+    const msg = await parseMessage(raw);
+    msg.quoteHtml = "<p>See you at &lt;noon&gt; &amp; later</p>";
+    const r = replyData("reply", "a", "me@example.com", "Sig", msg);
+    assert.equal(r.to, "Bob <bob@example.com>");
+    assert.equal(r.subject, "Re: Plans");
+    assert.equal(r.inReplyTo, "<m1@example.com>");
+    assert.match(r.html, /<blockquote/);
+    assert.match(r.html, /Sig/);
+    const all = replyData("reply-all", "a", "me@example.com", "", msg);
+    assert.doesNotMatch(all.to + all.cc, /me@example\.com/);
+    assert.match(all.to + all.cc, /carol@example\.com/);
+    assert.match(all.cc, /dan@example\.com/);
+    const fwd = replyData("forward", "a", "me@example.com", "", msg);
+    assert.equal(fwd.to, "");
+    assert.equal(fwd.subject, "Fwd: Plans");
+    assert.match(newMessage("a", "Cheers\nMe").html, /Cheers<br>Me/);
+});
+
+test("mailto links fill the compose form", () => {
+    const d = mailtoData("a", "", "mailto:ann@example.com?cc=bob@example.com&subject=Hi%20there&body=Line%201%0ALine%202");
+    assert.equal(d.to, "ann@example.com");
+    assert.equal(d.cc, "bob@example.com");
+    assert.equal(d.subject, "Hi there");
+    assert.match(d.text, /Line 1\nLine 2/);
+});
+
+// ------------------------------------------------------------------ providers
+
+test("summaryFromGmail maps metadata", () => {
+    const s = summaryFromGmail(
+        {
+            id: "abc",
+            labelIds: ["INBOX", "UNREAD", "STARRED"],
+            snippet: "Hi &amp; bye",
+            internalDate: "1765965600000",
+            payload: {
+                mimeType: "multipart/mixed",
+                headers: [
+                    {name: "From", value: "Ann <ann@example.com>"},
+                    {name: "Subject", value: "Hello"},
+                ],
+            },
+        },
+        "acc",
+        "inbox",
+    );
+    assert.equal(s.unread, true);
+    assert.equal(s.starred, true);
+    assert.equal(s.snippet, "Hi & bye");
+    assert.equal(s.from[0].address, "ann@example.com");
+    assert.equal(s.date, 1765965600000);
+    assert.equal(s.hasAttachments, true);
+});
+
+test("Gmail provider talks to the API with a renewed token", async () => {
+    const calls = [];
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {"content-type": "application/json"}});
+    let tokenCalls = 0;
+    const fetcher = async (url, init = {}) => {
+        calls.push({url, method: init.method ?? "GET", body: init.body});
+        if (url === GOOGLE_TOKEN_URL) {
+            tokenCalls++;
+            return json({access_token: `tok${tokenCalls}`, expires_in: 3600});
+        }
+        const u = new URL(url);
+        const p = u.pathname.replace("/gmail/v1/users/me", "");
+        if (init.headers?.authorization !== `Bearer tok${tokenCalls}`) return json({error: {message: "bad token"}}, 401);
+        if (p === "/profile") return json({emailAddress: "me@gmail.com", historyId: "100"});
+        if (p.startsWith("/labels/")) return json({messagesTotal: 10, messagesUnread: p.endsWith("INBOX") ? 3 : 0});
+        if (p === "/messages" && u.searchParams.get("labelIds") === "INBOX") return json({messages: [{id: "m1"}, {id: "m2"}], nextPageToken: "next"});
+        if (p === "/messages/m1" || p === "/messages/m2") {
+            if (u.searchParams.get("format") === "raw") return json({raw: Buffer.from("Subject: x\r\n\r\nbody").toString("base64url")});
+            return json({id: p.slice(10), labelIds: ["INBOX"], payload: {headers: [{name: "Subject", value: `S ${p.slice(10)}`}]}});
+        }
+        if (p === "/messages/batchModify" || p === "/messages/send") return new Response(null, {status: 204});
+        if (p === "/history") return json({history: [{messagesAdded: [{message: {id: "m2", labelIds: ["INBOX", "UNREAD"]}}]}], historyId: "101"});
+        return json({error: {message: `unexpected ${p}`}}, 500);
+    };
+    const g = new GmailProvider("acc", () => ({clientId: "id.apps.googleusercontent.com", clientSecret: "secretsecret"}), "refresh", fetcher);
+    await g.verify();
+    const c = await g.counts();
+    assert.equal(c.inbox.unread, 3);
+    const page = await g.list("inbox", null, "");
+    assert.deepEqual(page.items.map((m) => m.subject), ["S m1", "S m2"]);
+    assert.equal(page.next, "next");
+    assert.equal((await g.fetchRaw("inbox", "m1")).toString(), "Subject: x\r\n\r\nbody");
+    await g.setUnread("inbox", ["m1"], false);
+    const mod = calls.find((x) => x.url.endsWith("/batchModify"));
+    assert.deepEqual(JSON.parse(mod.body), {ids: ["m1"], removeLabelIds: ["UNREAD"]});
+    await g.send({raw: Buffer.from("raw"), recipients: ["a@b.c"], from: "me@gmail.com"});
+    assert.equal(JSON.parse(calls.find((x) => x.url.endsWith("/messages/send")).body).raw, Buffer.from("raw").toString("base64url"));
+    const polled = await g.poll();
+    assert.deepEqual(polled.newInbox.map((m) => m.id), []); // m2 metadata has no UNREAD label, so it is not new-unread
+    assert.equal(tokenCalls, 1, "token is reused while valid");
+});
+
+test("Google sign-in completes the loopback flow with PKCE", async () => {
+    let authUrl = "";
+    const fetcher = async (url, init) => {
+        assert.equal(url, GOOGLE_TOKEN_URL);
+        const body = new URLSearchParams(init.body);
+        assert.equal(body.get("code"), "the-code");
+        assert.ok(body.get("code_verifier").length >= 43);
+        assert.match(body.get("redirect_uri"), /^http:\/\/127\.0\.0\.1:\d+$/);
+        return new Response(JSON.stringify({access_token: "a", refresh_token: "r", expires_in: 3600, scope: "https://mail.google.com/"}), {status: 200});
+    };
+    const tokens = await signInWithGoogle(
+        {clientId: "id.apps.googleusercontent.com", clientSecret: "secretsecret"},
+        (url) => {
+            authUrl = url;
+            const u = new URL(url);
+            assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+            assert.equal(u.searchParams.get("access_type"), "offline");
+            const redirect = u.searchParams.get("redirect_uri");
+            // A wrong state is refused, the right one completes.
+            void fetch(`${redirect}/?code=x&state=wrong`).then(() => fetch(`${redirect}/?code=the-code&state=${u.searchParams.get("state")}`));
+        },
+        fetcher,
+    );
+    assert.ok(authUrl.startsWith("https://accounts.google.com/"));
+    assert.equal(tokens.refreshToken, "r");
+});
+
+test("IMAP attachment detection", () => {
+    assert.equal(hasAttachment({type: "multipart/mixed", childNodes: [{type: "text/plain"}, {type: "application/pdf", disposition: "attachment", dispositionParameters: {filename: "a.pdf"}}]}), true);
+    assert.equal(hasAttachment({type: "multipart/alternative", childNodes: [{type: "text/plain"}, {type: "text/html"}]}), false);
+    assert.equal(hasAttachment({type: "image/png", disposition: "inline", parameters: {name: "logo.png"}}), false);
+});
+
+test("IMAP presets use encrypted connections", () => {
+    assert.ok(IMAP_PRESETS.length >= 5);
+    for (const p of IMAP_PRESETS) {
+        assert.ok(["tls", "starttls"].includes(p.settings.imapSecurity), p.id);
+        assert.ok(["tls", "starttls"].includes(p.settings.smtpSecurity), p.id);
+        assert.ok(p.helpUrl === "" || p.helpUrl.startsWith("https://"), p.id);
+        assert.ok(!p.domains.some((d) => /outlook|hotmail|live\.com|gmail/.test(d)), `${p.id} covers a provider handled elsewhere`);
+    }
+});
+
+// ------------------------------------------------------------------ Tuta, network, updater
+
+test("Tuta unread count is read from the page title", () => {
+    assert.equal(unreadFromTitle("(12) Tuta Mail"), 12);
+    assert.equal(unreadFromTitle("Tuta Mail"), 0);
+    assert.equal(unreadFromTitle("Inbox (3)"), 0);
+});
+
+test("Tuta sessions may only reach Tuta (and https images)", () => {
+    assert.equal(decideWebRequest("https://app.tuta.com/", "mainFrame"), true);
+    assert.equal(decideWebRequest("wss://app.tuta.com/event", "webSocket"), true);
+    assert.equal(decideWebRequest("http://app.tuta.com/", "mainFrame"), false);
+    assert.equal(decideWebRequest("https://evil.example/x.js", "script"), false);
+    assert.equal(decideWebRequest("https://images.example/x.png", "image"), true);
+    assert.equal(decideWebRequest("https://tuta.com.evil.example/", "mainFrame"), false);
+});
+
+test("updater compares versions and reads releases and checksums", () => {
+    assert.equal(isNewerVersion("1.0.1", "1.0.0"), true);
+    assert.equal(isNewerVersion("v1.10.0", "1.9.9"), true);
+    assert.equal(isNewerVersion("1.0.0", "1.0.0"), false);
+    assert.equal(isNewerVersion("1.0.0-beta.1", "0.9.0"), true);
+    assert.equal(isNewerVersion("0.9.0", "1.0.0"), false);
+    const rel = parseRelease({tag_name: "v1.2.3", html_url: "https://github.com/JurgenLeitner/central-station/releases/tag/v1.2.3", body: "notes", assets: [{name: "CentralStation-Setup-1.2.3.exe", browser_download_url: "https://github.com/JurgenLeitner/central-station/releases/download/v1.2.3/CentralStation-Setup-1.2.3.exe", size: 1}]});
+    assert.equal(rel.version, "1.2.3");
+    assert.equal(parseRelease({nope: 1}), null);
+    const sums = parseSums(`${"a".repeat(64)}  CentralStation-Setup-1.2.3.exe\n${"b".repeat(64)} *CentralStation-1.2.3.AppImage\n`);
+    assert.equal(sums.get("CentralStation-Setup-1.2.3.exe"), "a".repeat(64));
+    assert.equal(sums.get("CentralStation-1.2.3.AppImage"), "b".repeat(64));
+});

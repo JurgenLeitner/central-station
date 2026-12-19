@@ -1,0 +1,268 @@
+// End-to-end test of the real application against a local IMAP + SMTP server.
+//
+// Uses a throw-away profile and never touches real accounts. A local hoodiecrow
+// IMAP server and smtp-server run over TLS with a temporary certificate that is
+// trusted only for this run. Run: npm run test:e2e (on Linux under xvfb-run).
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {createRequire} from "node:module";
+import {_electron as electron} from "playwright-core";
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(import.meta.dirname, "..", "..");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cs-e2e-"));
+const profile = path.join(tmp, "profile");
+const out = path.join(root, "test", ".artifacts");
+fs.mkdirSync(out, {recursive: true});
+
+// ------------------------------------------------------------------ local mail servers
+
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", path.join(tmp, "key.pem"), "-out", path.join(tmp, "cert.pem")], {stdio: "ignore"});
+const credentials = {key: fs.readFileSync(path.join(tmp, "key.pem")), cert: fs.readFileSync(path.join(tmp, "cert.pem"))};
+const msg = (from, subject, body, type = "text/plain") =>
+    `From: ${from}\r\nTo: Test User <testuser@example.com>\r\nSubject: ${subject}\r\nDate: ${new Date().toUTCString()}\r\nMessage-ID: <${Math.random().toString(36).slice(2)}@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: ${type}; charset=utf-8\r\n\r\n${body}\r\n`;
+const withAttachment = (from, subject) =>
+    `From: ${from}\r\nTo: testuser@example.com\r\nSubject: ${subject}\r\nDate: ${new Date().toUTCString()}\r\nMessage-ID: <att-${Date.now()}@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary="b1"\r\n\r\n--b1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Report <b>attached</b>. <img src="https://tracker.example/pixel.gif"></p><script>alert(1)</script>\r\n--b1\r\nContent-Type: text/csv; name="numbers.csv"\r\nContent-Disposition: attachment; filename="numbers.csv"\r\n\r\na,b\r\n1,2\r\n--b1--\r\n`;
+
+const hoodiecrow = require("hoodiecrow-imap");
+const {SMTPServer} = require("smtp-server");
+const imap = hoodiecrow({
+    secureConnection: true,
+    credentials,
+    plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS"],
+    storage: {
+        INBOX: {
+            messages: [
+                {raw: msg("Alice Example <alice@example.com>", "Welcome aboard", "Hello from Alice"), flags: ["\\Seen"]},
+                {raw: withAttachment("Bob Example <bob@example.com>", "Quarterly report")},
+                {raw: msg("Carol Example <carol@example.com>", "Lunch on Friday?", "Are you free on Friday?")},
+            ],
+        },
+        "": {separator: "/", folders: {Sent: {"special-use": "\\Sent", messages: []}, Drafts: {"special-use": "\\Drafts", messages: []}, Trash: {"special-use": "\\Trash", messages: []}}},
+    },
+});
+const sent = [];
+const smtp = new SMTPServer({
+    secure: true,
+    ...credentials,
+    onAuth: (a, _s, cb) => (a.username === "testuser" && a.password === "testpass" ? cb(null, {user: "testuser"}) : cb(new Error("Invalid login"))),
+    onData: (stream, session, cb) => {
+        const chunks = [];
+        stream.on("data", (c) => chunks.push(c));
+        stream.on("end", () => {
+            sent.push({to: session.envelope.rcptTo.map((r) => r.address), raw: Buffer.concat(chunks).toString()});
+            cb();
+        });
+    },
+    logger: false,
+});
+const imapPort = await new Promise((r) => imap.listen(0, "127.0.0.1", () => r(imap.server.address().port)));
+const smtpPort = await new Promise((r) => smtp.listen(0, "127.0.0.1", () => r(smtp.server.address().port)));
+
+// ------------------------------------------------------------------ helpers
+
+const results = [];
+const check = async (name, fn) => {
+    try {
+        await fn();
+        results.push({name, ok: true});
+        console.log(`  ok   ${name}`);
+    } catch (e) {
+        results.push({name, ok: false});
+        console.log(`  FAIL ${name}\n       ${String(e?.message ?? e).split("\n").slice(0, 4).join("\n       ")}`);
+    }
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const app = await electron.launch({
+    args: ["."],
+    cwd: root,
+    env: {
+        ...process.env,
+        CS_TEST_PROFILE: profile,
+        CS_TEST_NO_EXTERNAL: "1",
+        CS_TEST_DESKTOP_DIR: path.join(profile, "_desktop"),
+        CS_TEST_LAUNCHER_DIR: path.join(profile, "_launcher"),
+        NODE_EXTRA_CA_CERTS: path.join(tmp, "cert.pem"),
+    },
+    timeout: 60_000,
+});
+const consoleErrors = [];
+const watch = (p) => {
+    p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${p.url()}: ${m.text()}`));
+    p.on("pageerror", (e) => consoleErrors.push(`${p.url()}: ${e.message}`));
+};
+app.on("window", watch);
+
+try {
+    const shell = await app.firstWindow();
+    watch(shell);
+    await shell.waitForLoadState("domcontentloaded");
+    await shell.waitForSelector(".col-accounts .side-top");
+
+    await check("main window loads from cstation://app with three columns", async () => {
+        assert.match(shell.url(), /^cstation:\/\/app\/renderer\/index\.html/);
+        for (const sel of ["#col-accounts", "#col-list", "#col-reader", "#titlebar"]) assert.ok(await shell.locator(sel).isVisible(), sel);
+        assert.match(await shell.locator(".side-empty").innerText(), /No accounts yet/);
+    });
+
+    await check("app page has no Node.js and only the narrow bridge", async () => {
+        const r = await shell.evaluate(() => ({req: typeof require, proc: typeof process, bridge: Object.keys(window.cs ?? {}).sort().join(",")}));
+        assert.deepEqual(r, {req: "undefined", proc: "undefined", bridge: "invoke,on"});
+    });
+
+    await check("settings open with every section", async () => {
+        await shell.click("#btn-settings");
+        await shell.waitForSelector("#settings:not([hidden]) .nav-item");
+        const labels = await shell.locator(".nav-item span").allInnerTexts();
+        for (const l of ["Accounts", "Appearance", "Reading", "Notifications", "Window & startup", "Attachments", "Storage", "Privacy & security", "About & updates"]) {
+            assert.ok(labels.includes(l), l);
+            await shell.locator(".nav-item", {hasText: l}).click();
+            await shell.waitForSelector(".settings-page .page-title");
+        }
+        await shell.locator(".nav-item", {hasText: "Appearance"}).click();
+        await shell.screenshot({path: path.join(out, "settings-appearance.png")});
+        await shell.locator(".nav-item", {hasText: "Accounts"}).click();
+    });
+
+    await check("adds an IMAP account through the form", async () => {
+        await shell.locator(".btn", {hasText: "Add other mail (IMAP)"}).click();
+        const m = shell.locator(".modal");
+        await m.locator('input[type="email"]').fill("testuser@example.com");
+        await m.locator("input").nth(1).fill("Test User");
+        await m.locator('input[type="password"]').fill("testpass");
+        await m.locator("summary").click();
+        const field = (label) => m.locator(".field", {hasText: label}).locator("input, select").first();
+        await field("Incoming (IMAP) server").fill("localhost");
+        await m.locator(".form-grid").nth(0).locator("input").nth(1).fill(String(imapPort));
+        await field("Outgoing (SMTP) server").fill("localhost");
+        await m.locator(".form-grid").nth(1).locator("input").nth(1).fill(String(smtpPort));
+        await field("User name").fill("testuser");
+        await m.locator(".btn", {hasText: "Test connection"}).click();
+        await m.locator(".form-ok", {hasText: "Connected"}).waitFor({timeout: 20_000});
+        await m.locator(".btn.primary", {hasText: "Add account"}).click();
+        await shell.waitForSelector(".settings-page .row-label:has-text('Test User (testuser@example.com)')", {timeout: 20_000});
+        await shell.locator(".nav-close").click();
+        await shell.waitForSelector("#mail:not([hidden])");
+    });
+
+    await check("inbox lists the messages, newest first, with unread styling", async () => {
+        await shell.waitForSelector(".msg", {timeout: 20_000});
+        const subjects = await shell.locator(".msg .m-subject").allInnerTexts();
+        assert.deepEqual(subjects, ["Lunch on Friday?", "Quarterly report", "Welcome aboard"]);
+        assert.equal(await shell.locator(".msg.unread").count(), 2);
+        await shell.locator(".acct .badge, .folder .badge").first().waitFor({timeout: 10_000});
+        assert.ok(await shell.locator(".folder", {hasText: "Inbox"}).isVisible());
+        assert.deepEqual(await shell.locator(".folder .label").allInnerTexts(), ["Inbox", "Sent", "Drafts", "Trash"]);
+    });
+
+    await check("preview shows a cleaned body with blocked images and the attachment", async () => {
+        await shell.locator(".msg", {hasText: "Quarterly report"}).click();
+        await shell.waitForSelector(".reader-subject:has-text('Quarterly report')");
+        assert.match(await shell.locator(".images-banner").innerText(), /1 remote image was blocked/);
+        assert.match(await shell.locator(".att").innerText(), /numbers\.csv/);
+        const frame = shell.frameLocator(".body-frame");
+        await frame.locator("b", {hasText: "attached"}).waitFor();
+        assert.equal(await frame.locator("script").count(), 0);
+        const src = await shell.locator(".body-frame").getAttribute("src");
+        assert.match(src, /^cstation:\/\/mail\//);
+        await sleep(1500); // mark-as-read delay
+        assert.equal(await shell.locator(".msg.unread").count(), 1);
+        await shell.screenshot({path: path.join(out, "main-window.png")});
+    });
+
+    await check("clicking an attachment opens the preview window", async () => {
+        const [viewer] = await Promise.all([app.waitForEvent("window", {timeout: 15_000}), shell.locator(".att .a-name").click()]);
+        await viewer.waitForLoadState("domcontentloaded");
+        assert.match(viewer.url(), /^cstation:\/\/viewer\//);
+        await sleep(1500);
+        await viewer.screenshot({path: path.join(out, "attachment-viewer.png")});
+        await viewer.close();
+    });
+
+    await check("double-click opens the message in its own window", async () => {
+        const [win] = await Promise.all([app.waitForEvent("window", {timeout: 15_000}), shell.locator(".msg", {hasText: "Welcome aboard"}).dblclick()]);
+        await win.waitForSelector(".reader-subject:has-text('Welcome aboard')");
+        assert.match(win.url(), /message\.html#/);
+        await win.frameLocator(".body-frame").locator("text=Hello from Alice").waitFor();
+        await win.screenshot({path: path.join(out, "message-window.png")});
+        await win.close();
+    });
+
+    await check("reply, write and send over SMTP; a copy lands in Sent", async () => {
+        await shell.locator(".msg", {hasText: "Lunch on Friday?"}).click();
+        await shell.waitForSelector(".reader-subject:has-text('Lunch on Friday?')");
+        const [c] = await Promise.all([app.waitForEvent("window", {timeout: 15_000}), shell.locator(".reader-bar .icon-btn[title^='Reply (R)']").click()]);
+        await c.waitForSelector(".editor");
+        assert.equal(await c.locator('input[aria-label="To"]').inputValue(), "Carol Example <carol@example.com>");
+        assert.equal(await c.locator('input[aria-label="Subject"]').inputValue(), "Re: Lunch on Friday?");
+        await c.locator(".editor").evaluate((el) => {
+            el.focus();
+            const r = document.createRange();
+            r.setStart(el, 0);
+            r.collapse(true);
+            getSelection().removeAllRanges();
+            getSelection().addRange(r);
+        });
+        await c.keyboard.type("Friday works for me.");
+        await c.screenshot({path: path.join(out, "compose-window.png")});
+        const closed = c.waitForEvent("close", {timeout: 20_000});
+        await c.locator(".btn.primary", {hasText: "Send"}).click();
+        await closed;
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].to, ["carol@example.com"]);
+        assert.match(sent[0].raw, /Friday works for me/);
+        assert.match(sent[0].raw, /^In-Reply-To: <.+@example\.com>/m);
+        await shell.locator(".folder", {hasText: "Sent"}).click();
+        await shell.waitForSelector(".msg:has-text('Re: Lunch on Friday?')", {timeout: 15_000});
+    });
+
+    await check("delete moves to Trash, restore brings it back", async () => {
+        await shell.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')");
+        await shell.locator(".msg", {hasText: "Welcome aboard"}).click();
+        await shell.locator("#list-scroll").press("Delete");
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {state: "detached"});
+        await shell.locator(".folder", {hasText: "Trash"}).click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {timeout: 15_000});
+        await shell.locator(".msg", {hasText: "Welcome aboard"}).click();
+        await shell.locator(".reader-bar .icon-btn[title='Restore to Inbox']").click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {state: "detached"});
+        await shell.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {timeout: 15_000});
+    });
+
+    await check("theme switch recolours the window", async () => {
+        const before = await shell.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--c-reader"));
+        await shell.click("#btn-theme");
+        await sleep(500);
+        const after = await shell.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--c-reader"));
+        assert.notEqual(before, after);
+        await shell.screenshot({path: path.join(out, "main-window-dark.png")});
+    });
+
+    await check("nothing is written to disk except settings and the account list", async () => {
+        const walk = (d) => fs.readdirSync(d, {withFileTypes: true}).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []));
+        const files = walk(profile).map((f) => path.relative(profile, f));
+        const text = files.filter((f) => !/\.(ldb|log|bin)$|Cache|GPUCache|Code Cache|DawnCache/.test(f)).map((f) => fs.readFileSync(path.join(profile, f), "latin1")).join("\n");
+        assert.doesNotMatch(text, /testpass/, "password must never be stored in clear text");
+        assert.doesNotMatch(text, /Friday works for me|Hello from Alice/, "message content must not be on disk");
+    });
+
+    await check("no errors in the app pages", async () => {
+        const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT/.test(e));
+        assert.deepEqual(relevant, []);
+    });
+} finally {
+    await app.close().catch(() => undefined);
+    imap.close?.();
+    smtp.close();
+    fs.rmSync(tmp, {recursive: true, force: true});
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+process.exit(failed.length ? 1 : 0);

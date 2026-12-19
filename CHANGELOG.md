@@ -1,0 +1,17 @@
+# Changelog
+
+## 1.0.0
+
+First release.
+
+- Gmail (your own Google OAuth client, no account limit), IMAP/SMTP with presets for common providers, and Tuta as an embedded web view.
+- Accounts column with Gmail above a separator, other mail below; drag or arrows to reorder.
+- Inbox, Sent, Drafts and Trash per account; message list with search, multi-select and keyboard shortcuts; preview column; message windows on double-click.
+- Compose with formatting or plain text, attachments (also by drag and drop), drafts with autosave, reply, reply all, forward, signatures.
+- Attachment preview window from Calyx.
+- Remote images blocked until allowed, then fetched without cookies; trusted senders.
+- Six themes plus accent colours, density and list styles.
+- Tray with unread count, notifications, start at login, shortcuts, `mailto:` handling.
+- Encrypted header cache with a size budget; storage allowance and cleanup.
+- Update check on every start, always asking before installing; checksum-verified.
+- Windows installer that asks where to install, portable exe; AppImage, pacman and tar.gz for Linux.

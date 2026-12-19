@@ -1,0 +1,31 @@
+# Maintainer: Central Station <central-station@localhost.invalid>
+# Repackages the prebuilt release tarball as a native Arch package (works on Omarchy).
+# Usage: put CentralStation-${pkgver}-x64.tar.gz (from the GitHub release) next to this file, then: makepkg -si
+# The release also has a ready-made .pacman package: sudo pacman -U central-station-<version>-x64.pacman
+pkgname=central-station-bin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="One window for your Gmail, IMAP and Tuta accounts"
+arch=('x86_64')
+license=('GPL-3.0-or-later')
+depends=('gtk3' 'nss' 'alsa-lib' 'libsecret' 'libnotify' 'libxss')
+optdepends=('gnome-keyring: encrypted storage of sign-ins (or another Secret Service such as KWallet)'
+            'xdg-desktop-portal: native file dialogs on Wayland')
+provides=('central-station')
+conflicts=('central-station')
+source=("CentralStation-${pkgver}-x64.tar.gz" "central-station.desktop" "central-station.png")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+options=('!strip')
+
+package() {
+  install -dm755 "${pkgdir}/opt/central-station"
+  # The tarball's top-level folder name varies with electron-builder versions; locate the binary.
+  local appdir
+  appdir="$(dirname "$(find "${srcdir}" -maxdepth 3 -type f -name central-station -perm -u+x | head -n1)")"
+  cp -a "${appdir}"/. "${pkgdir}/opt/central-station/"
+  chmod 4755 "${pkgdir}/opt/central-station/chrome-sandbox" 2>/dev/null || true
+  install -dm755 "${pkgdir}/usr/bin"
+  ln -s /opt/central-station/central-station "${pkgdir}/usr/bin/central-station"
+  install -Dm644 central-station.desktop "${pkgdir}/usr/share/applications/central-station.desktop"
+  install -Dm644 central-station.png "${pkgdir}/usr/share/icons/hicolor/512x512/apps/central-station.png"
+}

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Central Station Viewer</title>
+    <link rel="stylesheet" href="viewer.css">
+    <script type="module" src="viewer.js"></script>
+</head>
+<body>
+<header class="toolbar" id="toolbar">
+    <div class="tb-file">
+        <button class="icon-btn" id="btn-files" title="Attachments in this e-mail" aria-label="Attachments in this e-mail" aria-expanded="false" hidden></button>
+        <span class="file-icon" id="file-icon" aria-hidden="true"></span>
+        <div class="file-text">
+            <div class="file-name" id="file-name">Loading…</div>
+            <div class="file-meta" id="file-meta"></div>
+        </div>
+    </div>
+    <div class="tb-tools" id="tools">
+        <div class="tool-group" id="grp-page" hidden>
+            <button class="icon-btn" id="btn-prev" title="Previous page" aria-label="Previous page"></button>
+            <label class="page-box"><input id="page-input" inputmode="numeric" aria-label="Page number"><span id="page-count">/ 1</span></label>
+            <button class="icon-btn" id="btn-next" title="Next page" aria-label="Next page"></button>
+        </div>
+        <div class="tool-group" id="grp-zoom" hidden>
+            <button class="icon-btn" id="btn-zoom-out" title="Zoom out (Ctrl −)" aria-label="Zoom out"></button>
+            <button class="zoom-label" id="zoom-label" title="Reset zoom (Ctrl 0)">100%</button>
+            <button class="icon-btn" id="btn-zoom-in" title="Zoom in (Ctrl +)" aria-label="Zoom in"></button>
+            <button class="icon-btn" id="btn-fit" title="Fit to window" aria-label="Fit to window"></button>
+        </div>
+        <div class="tool-group">
+            <button class="btn ghost toggle" id="btn-markup" title="Show or hide tracked changes and comments" aria-pressed="true" hidden></button>
+            <button class="icon-btn" id="btn-find" title="Find in document (Ctrl F)" aria-label="Find in document" hidden></button>
+            <button class="icon-btn" id="btn-fullscreen" title="Full screen (F11)" aria-label="Full screen"></button>
+        </div>
+        <div class="tool-group actions">
+            <button class="btn ghost" id="btn-external" title="Open in another application" hidden></button>
+            <button class="btn primary" id="btn-download" title="Save a copy (Ctrl S)" disabled></button>
+        </div>
+    </div>
+</header>
+<div class="findbar" id="findbar" hidden>
+    <span class="find-icon" id="find-icon" aria-hidden="true"></span>
+    <input id="find-input" type="search" placeholder="Find in document" aria-label="Find in document" spellcheck="false">
+    <span class="find-count" id="find-count" aria-live="polite"></span>
+    <button class="icon-btn" id="btn-find-prev" title="Previous match (Shift F3)" aria-label="Previous match"></button>
+    <button class="icon-btn" id="btn-find-next" title="Next match (F3)" aria-label="Next match"></button>
+    <button class="icon-btn" id="btn-find-close" title="Close (Esc)" aria-label="Close find"></button>
+</div>
+<div class="notice" id="notice" role="status" hidden></div>
+<main class="stage">
+    <aside class="files" id="files" hidden>
+        <div class="files-head" id="files-head">Attachments</div>
+        <ul class="files-list" id="files-list"></ul>
+        <p class="files-note" id="files-note" hidden></p>
+    </aside>
+    <div class="frame-wrap">
+        <iframe id="render" title="Attachment preview" src="cstation://render/renderer/render/render.html" sandbox="allow-scripts allow-same-origin" allow="fullscreen" referrerpolicy="no-referrer"></iframe>
+        <div class="overlay" id="overlay"></div>
+    </div>
+</main>
+<div class="modal-backdrop" id="modal" hidden></div>
+</body>
+</html>

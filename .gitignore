@@ -1,0 +1,40 @@
+# Dependencies and build output
+node_modules/
+dist/
+release/
+*.tsbuildinfo
+
+# Local test runs (synthetic profiles, screenshots)
+test/.profiles/
+test/.artifacts/
+
+# Never commit anything that could hold credentials, session data or mail.
+# Central Station keeps all of this in the OS application-data directory, never in the repo,
+# but these patterns are a safety net in case a profile is ever pointed here.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+Cookies
+Cookies-journal
+Local Storage/
+Session Storage/
+IndexedDB/
+Partitions/
+Crashpad/
+preferences.json
+*.eml
+*.mbox
+*.har
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+accounts.json
+vault.bin
+header-cache/
+*.vault

@@ -1,0 +1,36 @@
+import path from "node:path";
+
+export const APP_NAME = "Central Station";
+/** Windows AppUserModelID / Linux desktop identity. Must match electron-builder `appId`. */
+export const APP_ID = "app.centralstation.mail";
+
+export const REPO = "JurgenLeitner/central-station";
+export const RELEASES_URL = `https://github.com/${REPO}/releases/latest`;
+
+/** In-memory partition for attachment viewer windows. */
+export const PREVIEW_PARTITION = "cs-preview";
+/** In-memory partition for API calls (Gmail API, OAuth, remote images): no cookies, no cache. */
+export const API_PARTITION = "cs-api";
+/** Persistent partition prefix for embedded web accounts (one per account). */
+export const WEB_PARTITION_PREFIX = "persist:web-";
+
+export const UI_SCHEME = "cstation";
+export const UI_ORIGIN = `${UI_SCHEME}://app`;
+export const UI_ENTRY = `${UI_ORIGIN}/renderer/index.html`;
+export const COMPOSE_ENTRY = `${UI_ORIGIN}/renderer/compose.html`;
+export const MESSAGE_ENTRY = `${UI_ORIGIN}/renderer/message.html`;
+export const MAIL_ORIGIN = `${UI_SCHEME}://mail`;
+
+export const TITLE_BAR_HEIGHT = 40;
+
+/** Tuta's web app. */
+export const TUTA_URL = "https://app.tuta.com/";
+export const TUTA_DOMAINS = ["tuta.com", "tutanota.com", "tutanota.de", "tuta.io", "keemail.me", "tutamail.com"];
+export const isTutaHost = (host: string): boolean => TUTA_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+
+/** Google Cloud console pages linked from the setup guide. */
+export const GOOGLE_CONSOLE_URL = "https://console.cloud.google.com/apis/credentials";
+
+/** dist/ui (served via cstation://). __dirname is dist/main at runtime. */
+export const UI_ROOT = path.join(__dirname, "..", "ui");
+export const RESOURCES_ROOT = path.join(__dirname, "..", "..", "resources");
