@@ -8,12 +8,13 @@ import {EventEmitter} from "node:events";
 
 import type {AddImapRequest, ImapSettings} from "../shared/ipc.js";
 import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
-import {AccountStore, newAccountId, sanitizeImapSettings, type AccountRecord} from "./accounts.js";
+import {AccountStore, newAccountId, sanitizeImapSettings, type AccountRecord, isGmailAccount} from "./accounts.js";
 import {HeaderCache, MessageCache} from "./cache.js";
 import {createLogger} from "./logger.js";
 import {buildMessage, parseMessage, type ParsedMessage} from "./mime.js";
 import {revokeToken, signInWithGoogle} from "./oauth.js";
 import {GmailProvider} from "./providers/gmail.js";
+import {isGoogleHost} from "./providers/presets.js";
 import {ImapProvider} from "./providers/imap.js";
 import {AuthError, type Fetcher, type MailProvider} from "./providers/types.js";
 import {MailPages, renderBody, type BodyTheme} from "./render.js";
@@ -39,6 +40,9 @@ export interface NewMail {
     accountId: string;
     items: MessageSummary[];
 }
+
+/** Google shows app passwords in groups of four; the spaces are not part of them. */
+const cleanPassword = (s: ImapSettings, password: string): string => (isGoogleHost(s.imapHost) ? password.replace(/\s/g, "") : password);
 
 export class MailService extends EventEmitter {
     private readonly providers = new Map<string, MailProvider>();
@@ -87,7 +91,7 @@ export class MailService extends EventEmitter {
     infos(): AccountInfo[] {
         return this.deps.accounts.all().map((a) => {
             const st = a.kind === "web" ? {status: "ok" as const, detail: ""} : (this.status.get(a.id) ?? {status: this.secret(a.id) ? ("connecting" as const) : ("needs-login" as const), detail: ""});
-            return {id: a.id, kind: a.kind, email: a.email, name: a.name, color: a.color, signature: a.signature, ...(a.service ? {service: a.service} : {}), status: st.status, statusDetail: st.detail};
+            return {id: a.id, kind: a.kind, gmail: isGmailAccount(a), email: a.email, name: a.name, color: a.color, signature: a.signature, ...(a.service ? {service: a.service} : {}), status: st.status, statusDetail: st.detail};
         });
     }
 
@@ -217,7 +221,7 @@ export class MailService extends EventEmitter {
 
     async addGmail(loginHint?: string, replaceId?: string): Promise<AccountInfo> {
         const client = this.deps.vault.getGoogle();
-        if (!client) throw new Error("Add your Google client ID and secret first (Settings → Accounts → Google set-up).");
+        if (!client) throw new Error("Add your Google client ID and secret first (Settings → Accounts → Advanced).");
         const tokens = await signInWithGoogle(client, this.deps.openBrowser, this.deps.fetcher, loginHint);
         const probe = new GmailProvider("probe", () => client, tokens.refreshToken, this.deps.fetcher);
         const email = await probe.profileEmail();
@@ -225,6 +229,7 @@ export class MailService extends EventEmitter {
         if (replaceId && existing && existing.email.toLowerCase() !== email.toLowerCase()) {
             throw new Error(`You signed in as ${email}, but this account is ${existing.email}. Sign in with the matching Google account.`);
         }
+        if (!existing && this.deps.accounts.findByEmail("imap", email)) throw new Error("This address is already added with an app password. Remove it first to switch to Google sign-in.");
         const rec = existing ?? this.deps.accounts.add({id: newAccountId(), kind: "gmail", email, name: "", color: "", signature: ""});
         this.dropProvider(rec.id);
         this.storeSecret(rec.id, tokens.refreshToken);
@@ -236,7 +241,7 @@ export class MailService extends EventEmitter {
     async testImap(req: AddImapRequest): Promise<void> {
         const settings = sanitizeImapSettings(req.settings);
         if (!settings) throw new Error("Fill in the server names and user name.");
-        const p = new ImapProvider("probe", req.email, req.name, settings, req.password);
+        const p = new ImapProvider("probe", req.email, req.name, settings, cleanPassword(settings, req.password));
         try {
             await p.verify();
         } finally {
@@ -252,11 +257,11 @@ export class MailService extends EventEmitter {
         if (replaceId) {
             rec = this.deps.accounts.update(replaceId, {imap: settings, ...(req.name ? {name: req.name} : {})});
         } else {
-            if (this.deps.accounts.findByEmail("imap", req.email)) throw new Error("This address is already added.");
+            if (this.deps.accounts.findByEmail("imap", req.email) || (isGoogleHost(settings.imapHost) && this.deps.accounts.findByEmail("gmail", req.email))) throw new Error("This address is already added.");
             rec = this.deps.accounts.add({id: newAccountId(), kind: "imap", email: req.email.trim(), name: req.name.trim(), color: "", signature: "", imap: settings});
         }
         this.dropProvider(rec.id);
-        this.storeSecret(rec.id, req.password);
+        this.storeSecret(rec.id, cleanPassword(settings, req.password));
         await this.connect(rec.id);
         this.emit("accounts");
         return this.infos().find((i) => i.id === rec.id)!;

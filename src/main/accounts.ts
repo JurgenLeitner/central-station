@@ -11,6 +11,7 @@ import {EventEmitter} from "node:events";
 import type {ImapSettings} from "../shared/ipc.js";
 import {isEmail, type AccountKind} from "../shared/mail.js";
 import {createLogger} from "./logger.js";
+import {isGoogleHost} from "./providers/presets.js";
 
 const log = createLogger("accounts");
 
@@ -71,6 +72,9 @@ const sanitizeRecord = (v: unknown): AccountRecord | null => {
     return rec;
 };
 
+/** Gmail by either route: an app password (IMAP) or the user's own Google Cloud client (Gmail API). */
+export const isGmailAccount = (a: AccountRecord): boolean => a.kind === "gmail" || (a.kind === "imap" && !!a.imap && isGoogleHost(a.imap.imapHost));
+
 export const newAccountId = (): string => crypto.randomUUID();
 
 export class AccountStore extends EventEmitter {
@@ -92,7 +96,7 @@ export class AccountStore extends EventEmitter {
 
     /** Gmail accounts first, then the others; order within each group is the user's. */
     private normaliseOrder(): void {
-        this.list = [...this.list.filter((a) => a.kind === "gmail"), ...this.list.filter((a) => a.kind !== "gmail")];
+        this.list = [...this.list.filter(isGmailAccount), ...this.list.filter((a) => !isGmailAccount(a))];
     }
 
     all(): AccountRecord[] {

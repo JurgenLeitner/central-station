@@ -8,6 +8,7 @@ import nodemailer from "nodemailer";
 
 import type {ImapSettings} from "../../shared/ipc.js";
 import type {Address, FolderCounts, FolderId, MessageSummary} from "../../shared/mail.js";
+import {isGoogleHost} from "./presets.js";
 import {createLogger} from "../logger.js";
 import {AuthError, ProviderError, type MailProvider, type OutgoingMessage, type RawPage} from "./types.js";
 
@@ -104,7 +105,9 @@ export class ImapProvider implements MailProvider {
             try {
                 await c.connect();
             } catch (e) {
-                throw friendlyError(e);
+                const err = friendlyError(e);
+                if (err instanceof AuthError && isGoogleHost(this.settings.imapHost)) throw new AuthError("Google did not accept this app password. Your normal Google password does not work here. Changing that password also cancels app passwords: make a new one at myaccount.google.com/apppasswords.");
+                throw err;
             }
             this.client = c;
             return c;
@@ -290,8 +293,16 @@ export class ImapProvider implements MailProvider {
     }
 
     async deleteForever(folder: FolderId, ids: string[]): Promise<void> {
-        const range = uidList(ids);
+        let range = uidList(ids);
         if (!range) return;
+        // Gmail only archives a message that is deleted outside Trash, so move it there first.
+        if (folder !== "trash" && (await this.connection()).capabilities.has("X-GM-EXT-1")) {
+            const trash = (await this.folders()).trash;
+            const moved = await this.withFolder(folder, (c) => c.messageMove(range, trash, {uid: true}));
+            range = moved && moved.uidMap ? [...moved.uidMap.values()].join(",") : "";
+            if (!range) return;
+            folder = "trash";
+        }
         await this.withFolder(folder, async (c) => {
             await c.messageDelete(range, {uid: true});
         });

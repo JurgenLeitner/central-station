@@ -7,6 +7,7 @@ Electron 45 + TypeScript (compiled with `tsc`, no bundler).
 - `index.ts`: start-up, IPC handlers, notifications, tray, actions.
 - `mail-service.ts`: accounts, providers, polling, counts, caches, events to the UI.
 - `providers/gmail.ts`: Gmail REST API (labels INBOX, SENT, DRAFT, TRASH; history for new mail). `providers/imap.ts`: ImapFlow for reading (special-use folder detection, IDLE on the Inbox) and Nodemailer for SMTP. `providers/presets.ts`: server settings for common providers.
+- Gmail normally uses the IMAP provider with an app password (`isGmailAccount` in `accounts.ts` groups it with the Gmail API accounts). Gmail only archives a message that is deleted outside Trash, so on servers with `X-GM-EXT-1` the provider moves it to Trash first and deletes it there. The Gmail API provider is used only for accounts added with the user's own OAuth client.
 - `oauth.ts`: loopback + PKCE sign-in, token refresh, revoke.
 - `mime.ts`: parse (mailparser) and build (Nodemailer's MailComposer) RFC 822 messages. Both providers fetch the full raw message so parsing is identical.
 - `render.ts`: sanitise bodies, inline allowed remote images, serve pages from memory.

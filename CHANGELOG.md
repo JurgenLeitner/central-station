@@ -4,7 +4,7 @@
 
 First release.
 
-- Gmail (your own Google OAuth client, no account limit), IMAP/SMTP with presets for common providers, and Tuta as an embedded web view.
+- Gmail with an app password (or, as an advanced option, Google sign-in through your own OAuth client), no account limit; IMAP/SMTP with presets for common providers, and Tuta as an embedded web view.
 - Accounts column with Gmail above a separator, other mail below; drag or arrows to reorder.
 - Inbox, Sent, Drafts and Trash per account; message list with search, multi-select and keyboard shortcuts; preview column; message windows on double-click.
 - Compose with formatting or plain text, attachments (also by drag and drop), drafts with autosave, reply, reply all, forward, signatures.

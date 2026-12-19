@@ -195,6 +195,38 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
         }
     });
 
+    test("on a Gmail-like server, deleting a draft leaves no copy behind", async () => {
+        const special = (use) => ({"special-use": use, messages: []});
+        const gm = hoodiecrow({
+            secureConnection: true,
+            credentials,
+            plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS", "X-GM-EXT-1"],
+            storage: {INBOX: {messages: []}, "": {separator: "/", folders: {"[Gmail]": {flags: ["\\Noselect"], folders: {"Sent Mail": special("\\Sent"), Drafts: special("\\Drafts"), Trash: special("\\Trash")}}}}},
+        });
+        const port = await new Promise((resolve) => gm.listen(0, "127.0.0.1", () => resolve(gm.server.address().port)));
+        const p = new ImapProvider("acc4", "testuser@example.com", "", {...settings, imapPort: port, saveSent: false}, "testpass");
+        try {
+            const c = await p.connection();
+            const moves = [];
+            const move = c.messageMove.bind(c);
+            c.messageMove = (range, to, o) => (moves.push(to), move(range, to, o));
+            const raw = Buffer.from(msg("Test <testuser@example.com>", "Draft", "Text"));
+            const first = await p.saveDraft(raw, null);
+            const second = await p.saveDraft(raw, first);
+            assert.deepEqual(moves, ["[Gmail]/Trash"], "the old draft goes through Trash");
+            let n = await p.counts();
+            assert.deepEqual([n.drafts.total, n.trash.total], [1, 0]);
+            await p.deleteDraft(second);
+            n = await p.counts();
+            assert.deepEqual([n.drafts.total, n.trash.total], [0, 0]);
+            await p.send({raw, recipients: ["erin@example.com"], from: "testuser@example.com"});
+            assert.equal((await p.counts()).sent.total, 0, "Gmail files sent mail itself");
+        } finally {
+            await p.close();
+            gm.close?.();
+        }
+    });
+
     test("empties Trash", async () => {
         const page = await provider.list("inbox", null, "");
         await provider.trash("inbox", page.items.map((m) => m.id));

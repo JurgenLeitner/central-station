@@ -2,7 +2,21 @@
 
 import type {ImapPreset} from "../../shared/ipc.js";
 
+/** Gmail over IMAP with an app password: the normal way to add Gmail. Gmail files sent mail itself. */
+const GMAIL_PRESET: ImapPreset = {
+    id: "gmail",
+    name: "Gmail",
+    domains: ["gmail.com", "googlemail.com"],
+    settings: {imapHost: "imap.gmail.com", imapPort: 993, imapSecurity: "tls", smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecurity: "tls", saveSent: false},
+    hint: "Gmail needs an app password (Google Account, with 2-Step Verification on).",
+    helpUrl: "https://myaccount.google.com/apppasswords",
+};
+
+/** True for Google's own mail servers (gmail.com and Google Workspace addresses). */
+export const isGoogleHost = (host: string): boolean => /^imap\.(gmail|googlemail)\.com$/i.test(host);
+
 export const IMAP_PRESETS: ImapPreset[] = [
+    GMAIL_PRESET,
     {
         id: "yahoo",
         name: "Yahoo Mail",

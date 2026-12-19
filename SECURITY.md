@@ -6,7 +6,7 @@ Please open a private security advisory on GitHub (Security > Report a vulnerabi
 
 ## Design
 
-- **No shared credentials.** Gmail uses an OAuth client from the user's own Google Cloud project, the desktop loopback flow (127.0.0.1, random port) with PKCE and a `state` check. The Google password never passes through the app. Refresh tokens, IMAP passwords and the Google client secret are stored in `vault.bin`, encrypted with Electron `safeStorage` (Windows DPAPI, Linux Secret Service). On Linux, if only the plain-text fallback is available, secrets stay in memory and nothing secret is written.
+- **No shared credentials.** Gmail uses an app password, which the user can cancel in their Google Account at any time; it gives access to all mail in that account. As an advanced option it uses an OAuth client from the user's own Google Cloud project, the desktop loopback flow (127.0.0.1, random port) with PKCE and a `state` check. The normal Google password is never needed. Refresh tokens, app passwords, IMAP passwords and the Google client secret are stored in `vault.bin`, encrypted with Electron `safeStorage` (Windows DPAPI, Linux Secret Service). On Linux, if only the plain-text fallback is available, secrets stay in memory and nothing secret is written.
 - **TLS only.** IMAP and SMTP require direct TLS or STARTTLS (never plain text), TLS 1.2 or newer, certificates verified.
 - **Renderer isolation.** All app pages are served from the custom `cstation://` scheme with a strict CSP, `contextIsolation`, `sandbox`, no Node.js, and a preload that exposes only an allow-listed `invoke`/`on` bridge. IPC handlers check the sending frame; sensitive ones only answer the main window.
 - **Message bodies.** HTML is cleaned with sanitize-html in the main process (no scripts, forms, frames, event handlers, `javascript:` links), then served from memory at `cstation://mail/<random id>` with `default-src 'none'; img-src data:; script-src 'none'` and shown in an `<iframe sandbox>` without `allow-scripts` or `allow-same-origin`. Remote images are removed; if the user allows them, the main process fetches them through a cookie-less session and inlines them as `data:` URLs, so the page itself never touches the network. Links open in the default browser; `mailto:` opens the compose window.
@@ -19,4 +19,4 @@ Please open a private security advisory on GitHub (Security > Report a vulnerabi
 ## Known limits
 
 - Windows and Linux builds are not code-signed.
-- An unverified Google OAuth app shows Google's warning screen on first sign-in; this is expected for a personal client.
+- With the advanced Google sign-in, an unverified Google OAuth app shows Google's warning screen on first sign-in; this is expected for a personal client.

@@ -1,16 +1,38 @@
-# Setting up Gmail access (once)
+# Adding Gmail
 
-Central Station reads Gmail through Google's official Gmail API. Google only lets an app do that with an OAuth client, and Central Station deliberately ships without one: every person uses a client from their own free Google Cloud project. Nobody else, including the author, is involved in your sign-ins, and no shared quota or verification applies.
+Gmail connects with an **app password**: a separate 16-letter password that you make on Google's site for Central Station only. It takes about a minute per account and works for gmail.com and Google Workspace addresses (if the organisation allows it).
 
-You do this once. The same client then works for every Gmail account you add (yours, family members' and so on).
+1. In Central Station choose **Add account > Gmail** (or Settings > Accounts > **Add Gmail**).
+2. Press **Open app passwords**, or go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), and sign in with the Gmail account you want to add.
+3. Type a name such as "Central Station" and press **Create**. Google shows 16 letters, once.
+4. Enter your Gmail address, your name and those 16 letters in Central Station, with or without the spaces, and press **Add account**.
 
-## 1. Create a project and turn on the Gmail API
+The servers and folders are set automatically. Repeat this for each Gmail account; there is no limit on the number of accounts.
+
+## If it does not work
+
+- **Google says app passwords are not available.** Turn on [2-Step Verification](https://myaccount.google.com/signinoptions/twosv) first. App passwords are also not offered to accounts in Google's Advanced Protection Program or if a work or school administrator has turned them off. In those cases use [Google sign-in](#advanced-google-sign-in).
+- **The app password is not accepted.** Your normal Google password does not work here. Make a new app password and paste all 16 letters.
+- **It worked before and now asks again.** Changing your Google password cancels all app passwords. Make a new one and use **Sign in again**.
+
+## Good to know
+
+- An app password gives access to all mail in that account. Do not share it. Central Station stores it encrypted on your computer.
+- To cancel it, remove "Central Station" on [the same page](https://myaccount.google.com/apppasswords).
+- Gmail puts sent mail in Sent by itself, so Central Station does not save a second copy.
+- Search looks in the subject, people and text. Gmail's own search terms (such as `has:attachment`) only work with Google sign-in.
+
+## Advanced: Google sign-in
+
+This is optional. Instead of an app password, Central Station can use Google's sign-in page and the Gmail API. Google only allows that with an OAuth client, and Central Station deliberately ships without one, so you need your own free Google Cloud project. You do this once; the same client works for every Gmail account.
+
+### 1. Create a project and turn on the Gmail API
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) and sign in with any Google account.
 2. Create a new project (top bar, project picker, New project). Any name works, for example "Central Station".
 3. Open **APIs & Services > Library**, search for **Gmail API** and press **Enable**.
 
-## 2. Configure the Google Auth Platform
+### 2. Configure the Google Auth Platform
 
 Open **Google Auth Platform** (APIs & Services > OAuth consent screen leads there too).
 
@@ -18,26 +40,20 @@ Open **Google Auth Platform** (APIs & Services > OAuth consent screen leads ther
 2. **Audience**: user type **External**. Add every Gmail address you will use as a **test user**.
 3. **Data access**: add the scope `https://mail.google.com/` (needed to delete messages for good and to empty Trash).
 
-## 3. Create the client
+### 3. Create the client
 
 1. **Clients > Create client**.
 2. Application type: **Desktop app**. Name it anything.
 3. Copy the **Client ID** and **Client secret**.
 
-In Central Station: Settings > Accounts > Google set-up > paste both > Save. They are stored encrypted on your computer.
+In Central Station: Settings > Accounts > **Advanced** > **Set up** > paste both > Save. They are stored encrypted on your computer.
 
-## 4. Keep sign-ins from expiring (recommended)
+### 4. Add the account
 
-While the app is in **Testing**, Google ends every sign-in after 7 days and Central Station will ask you to sign in again. To avoid that, go to **Audience** and press **Publish app** (status **In production**). You do not need Google's verification for personal use. On first sign-in Google shows a "Google hasn't verified this app" screen: choose **Advanced > Go to Central Station (unsafe)**. It is your own app.
+Settings > Accounts > Advanced > **Add with Google sign-in**. Your browser opens Google's sign-in page; choose the account and allow access. On first sign-in Google shows a "Google hasn't verified this app" screen: choose **Advanced > Go to Central Station (unsafe)**. It is your own app. An account already added with an app password must be removed first.
 
-If **Publish app** stays greyed out, check that every Branding field is saved and reload the page. If it still cannot be published you can stay in Testing; you will just sign in again once a week.
+### 5. Keep sign-ins from expiring
 
-## Limits
-
-An unverified app can be used by up to 100 Google accounts. Central Station itself sets no limit on the number of accounts.
-
-## Adding an account
-
-Settings > Accounts > **Add Gmail** (or **Add account** at the bottom of the accounts column). Your browser opens Google's sign-in page; choose the account and allow access. Central Station receives a sign-in for this computer only and never sees your Google password.
+While the Google app is in **Testing**, Google ends every sign-in after 7 days and Central Station asks you to sign in again. To avoid that, go to **Audience** and press **Publish app** (status **In production**). Google may keep that button greyed out until more of the **Branding** page is filled in. You do not need Google's verification for personal use. An unverified app can be used by up to 100 Google accounts.
 
 To remove access completely, remove the account in Central Station and, if you like, remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).

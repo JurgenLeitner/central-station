@@ -375,6 +375,8 @@ kbd {
 .bullet-list li + li { margin-top: 6px; }
 .licence { padding: 0 var(--s-4) var(--s-4); font-size: var(--fs-md); }
 .licence > summary { cursor: pointer; color: var(--c-text); padding: var(--s-2) 0; }
+.advanced { margin-bottom: var(--s-4); }
+.advanced > summary { cursor: pointer; color: var(--c-text); padding: var(--s-2) 0; }
 .licence-text {
     max-height: 320px; overflow: auto; margin: var(--s-2) 0 0; padding: var(--s-3);
     white-space: pre-wrap; font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", monospace; font-size: var(--fs-sm);

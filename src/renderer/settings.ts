@@ -9,7 +9,8 @@ import {action, errorText, formatBytes, h, icon, invoke, modal, promptText} from
 import type {IconName} from "./icons.js";
 
 const REPO_URL = "https://github.com/JurgenLeitner/central-station";
-const GOOGLE_GUIDE_URL = `${REPO_URL}/blob/main/docs/GOOGLE_SETUP.md`;
+const GOOGLE_GUIDE_URL = `${REPO_URL}/blob/main/docs/GOOGLE_SETUP.md#advanced-google-sign-in`;
+const APP_PASSWORDS_URL = "https://myaccount.google.com/apppasswords";
 
 const SECTIONS: Array<{id: SettingsSection; label: string; icon: IconName}> = [
     {id: "accounts", label: "Accounts", icon: "user"},
@@ -172,11 +173,11 @@ export class SettingsPanel {
     // ------------------------------------------------------------------ accounts
 
     private accountsPage(): Node[] {
-        const gmail = this.accounts.filter((a) => a.kind === "gmail");
-        const others = this.accounts.filter((a) => a.kind !== "gmail");
+        const gmail = this.accounts.filter((a) => a.gmail);
+        const others = this.accounts.filter((a) => !a.gmail);
         const rowFor = (a: AccountInfo, group: AccountInfo[]): HTMLElement => {
             const i = group.indexOf(a);
-            const kind = a.kind === "gmail" ? "Gmail" : a.kind === "web" ? "Tuta (web view)" : "IMAP";
+            const kind = a.kind === "gmail" ? "Gmail (Google sign-in)" : a.gmail ? "Gmail" : a.kind === "web" ? "Tuta (web view)" : "IMAP";
             const status = a.status === "needs-login" ? "Needs you to sign in again" : a.status === "error" ? a.statusDetail || "Connection problem" : a.status === "connecting" ? "Connecting…" : "";
             return h(
                 "div",
@@ -205,44 +206,50 @@ export class SettingsPanel {
             gmail.length ? this.group("Gmail", ...gmail.map((a) => rowFor(a, gmail))) : h("span"),
             others.length ? this.group("Other mail", ...others.map((a) => rowFor(a, others))) : h("span"),
             this.group(
-                "Google set-up",
-                this.row(
-                    "Your Google Cloud client",
-                    this.google.configured
-                        ? `Configured: ${this.google.clientId}. Used to sign in to every Gmail account. Stored encrypted on this computer.`
-                        : "Gmail needs a free OAuth client from your own Google Cloud project. It takes about five minutes, once.",
-                    h(
-                        "div",
-                        {class: "row-control"},
-                        h("button", {class: "btn", on: {click: () => void this.googleSetup()}}, this.google.configured ? "Change" : "Set up"),
-                        this.google.configured
-                            ? h(
-                                  "button",
-                                  {
-                                      class: "btn ghost",
-                                      on: {
-                                          click: () =>
-                                              void modal("Remove Google client?", "Gmail accounts will stop syncing until you add a client again.", [
-                                                  {label: "Cancel", value: "no"},
-                                                  {label: "Remove", value: "yes", danger: true},
-                                              ]).then(async (r) => {
-                                                  if (r === "yes") await invoke("google:set-client", "", "").then(() => this.refresh());
-                                              }),
-                                      },
-                                  },
-                                  "Remove",
-                              )
-                            : null,
-                    ),
-                ),
-                this.row("Step-by-step guide", "How to create the Google Cloud project and client.", h("button", {class: "btn ghost", on: {click: () => void invoke("app:open-link", GOOGLE_GUIDE_URL)}}, icon("external"), "Open guide")),
-            ),
-            this.group(
                 "Checking for mail",
                 this.row(
                     "Check every",
                     "How often Central Station asks your accounts for new mail while it is running. IMAP accounts are also told about new mail straight away where the server supports it.",
                     this.segmented("sync", SYNC_INTERVALS.map((m) => [m, `${m} min`] as [number, string]), this.prefs.sync.intervalMinutes, (v) => void this.set({sync: {intervalMinutes: v}})),
+                ),
+            ),
+            h(
+                "details",
+                {class: "advanced", open: this.google.configured},
+                h("summary", null, "Advanced"),
+                this.group(
+                    "Gmail through Google sign-in",
+                    this.row(
+                        "Your Google Cloud client",
+                        this.google.configured
+                            ? `Configured: ${this.google.clientId}. Used by Gmail accounts added with Google sign-in. Stored encrypted on this computer.`
+                            : "Only for signing in with Google instead of an app password. Needs a free OAuth client from your own Google Cloud project.",
+                        h(
+                            "div",
+                            {class: "row-control"},
+                            h("button", {class: "btn", on: {click: () => void this.googleSetup()}}, this.google.configured ? "Change" : "Set up"),
+                            this.google.configured
+                                ? h(
+                                      "button",
+                                      {
+                                          class: "btn ghost",
+                                          on: {
+                                              click: () =>
+                                                  void modal("Remove Google client?", "Gmail accounts added with Google sign-in will stop syncing until you add a client again.", [
+                                                      {label: "Cancel", value: "no"},
+                                                      {label: "Remove", value: "yes", danger: true},
+                                                  ]).then(async (r) => {
+                                                      if (r === "yes") await invoke("google:set-client", "", "").then(() => this.refresh());
+                                                  }),
+                                          },
+                                      },
+                                      "Remove",
+                                  )
+                                : null,
+                        ),
+                    ),
+                    this.row("Add a Gmail account this way", "Opens Google's sign-in page in your browser.", h("button", {class: "btn", on: {click: () => void this.addGmailOAuth()}}, icon("plus"), "Add with Google sign-in")),
+                    this.row("Step-by-step guide", "How to create the Google Cloud project and client.", h("button", {class: "btn ghost", on: {click: () => void invoke("app:open-link", GOOGLE_GUIDE_URL)}}, icon("external"), "Open guide")),
                 ),
             ),
             this.info.encryption === "unavailable"
@@ -306,7 +313,7 @@ export class SettingsPanel {
             } else if (a.kind === "imap") {
                 const pw = h("input", {class: "text-input wide", type: "password", autocomplete: "off"}) as HTMLInputElement;
                 pw.addEventListener("keydown", (e) => e.key === "Enter" && (pw.closest(".modal")?.querySelector(".btn.primary") as HTMLElement | null)?.click());
-                const r = await modal(`Sign in to ${a.email}`, h("label", {class: "field"}, h("span", null, "Password or app password"), pw), [
+                const r = await modal(`Sign in to ${a.email}`, h("div", null, a.gmail ? this.appPasswordHelp() : null, h("label", {class: "field"}, h("span", null, a.gmail ? "App password" : "Password or app password"), pw)), [
                     {label: "Cancel", value: "cancel"},
                     {label: "Sign in", value: "ok", primary: true},
                 ]);
@@ -333,7 +340,7 @@ export class SettingsPanel {
             h(
                 "div",
                 null,
-                h("p", null, "Gmail uses Google's own sign-in page. Other providers such as Yahoo, iCloud, GMX, Fastmail or your own domain connect over IMAP, usually with an app password. Tuta opens its own web app inside Central Station."),
+                h("p", null, "Gmail connects with an app password that you make on Google's site. Other providers such as Yahoo, iCloud, GMX, Fastmail or your own domain connect over IMAP, usually with an app password. Tuta opens its own web app inside Central Station."),
             ),
             [
                 {label: "Cancel", value: "cancel"},
@@ -355,7 +362,7 @@ export class SettingsPanel {
         const body = h(
             "div",
             null,
-            h("p", null, "Central Station signs in to Gmail with an OAuth client that belongs to you, so no one else is involved. Do this once:"),
+            h("p", null, "You only need this to sign in with Google instead of an app password. The OAuth client belongs to you, so no one else is involved. Do this once:"),
             h(
                 "ol",
                 {class: "steps"},
@@ -391,7 +398,74 @@ export class SettingsPanel {
         }
     }
 
+    private appPasswordHelp(): HTMLElement {
+        return h(
+            "div",
+            null,
+            h(
+                "ol",
+                {class: "steps"},
+                h("li", null, "Open Google's app passwords page and sign in. 2-Step Verification must be on."),
+                h("li", null, "Type a name such as Central Station and press Create."),
+                h("li", null, "Copy the 16 letters Google shows and paste them below."),
+            ),
+            h("div", {style: {"margin-bottom": "12px"}}, h("button", {class: "btn", type: "button", on: {click: () => void invoke("app:open-link", APP_PASSWORDS_URL)}}, icon("external"), "Open app passwords")),
+        );
+    }
+
+    /** The normal way to add Gmail: address and app password, everything else is filled in. */
     private async addGmail(): Promise<void> {
+        if (!this.presets.length) this.presets = await invoke<ImapPreset[]>("accounts:presets");
+        const preset = this.presets.find((p) => p.id === "gmail")!;
+        const email = h("input", {class: "text-input", type: "email", placeholder: "you@gmail.com", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
+        const name = h("input", {class: "text-input", placeholder: "Your name as recipients see it"}) as HTMLInputElement;
+        const password = h("input", {class: "text-input", type: "password", placeholder: "16 letters", autocomplete: "off"}) as HTMLInputElement;
+        const err = h("div", {class: "form-error", hidden: true});
+        const fail = (text: string) => {
+            err.textContent = text;
+            err.hidden = false;
+        };
+        const body = h(
+            "div",
+            null,
+            this.appPasswordHelp(),
+            h("label", {class: "field"}, h("span", null, "Gmail address"), email),
+            h("label", {class: "field"}, h("span", null, "Your name"), name),
+            h("label", {class: "field"}, h("span", null, "App password"), password),
+            err,
+        );
+        for (;;) {
+            const r = await modal("Add Gmail", body, [
+                {label: "Cancel", value: "cancel"},
+                {label: "Add account", value: "ok", primary: true},
+            ]);
+            if (r !== "ok") return;
+            const address = email.value.trim();
+            if (!isEmail(address)) {
+                fail("Enter a valid e-mail address.");
+                continue;
+            }
+            if (password.value.replace(/\s/g, "").length !== 16) {
+                fail("An app password has 16 letters. Your normal Google password does not work here.");
+                continue;
+            }
+            const close = this.waitDialog("Connecting…", `Checking ${address} with Google.`);
+            try {
+                const req: AddImapRequest = {email: address, name: name.value.trim(), password: password.value, settings: {...preset.settings, username: address, folders: {sent: "", drafts: "", trash: ""}}};
+                await invoke<AccountInfo>("accounts:add-imap", req);
+                close();
+                this.onAccountsChanged?.();
+                await this.refresh();
+                return;
+            } catch (e) {
+                close();
+                fail(errorText(e));
+            }
+        }
+    }
+
+    /** Advanced: Gmail API with the user's own Google Cloud client. */
+    private async addGmailOAuth(): Promise<void> {
         this.google = await invoke<GoogleClientInfo>("google:get-client");
         if (!this.google.configured && !(await this.googleSetup())) return;
         const close = this.waitDialog("Continue in your browser", "Choose the Gmail account in the browser window that just opened and allow access. Central Station gets a sign-in for this computer only; your password never passes through it.");
@@ -904,7 +978,7 @@ export class SettingsPanel {
                     "ul",
                     {class: "bullet-list"},
                     h("li", null, this.info.encryption === "os" ? "Passwords, Google sign-ins and the header cache are encrypted with your system's key store (Windows DPAPI or the Linux Secret Service)." : "No system key store was found, so passwords and sign-ins are kept in memory only and nothing secret is written to disk."),
-                    h("li", null, "Gmail is reached through Google's API with your own OAuth client. Your Google password never passes through Central Station."),
+                    h("li", null, "Gmail is reached with an app password, which you can cancel in your Google Account at any time, or through Google's API if you set up your own client. Central Station never needs your normal Google password."),
                     h("li", null, "Message bodies are cleaned of scripts, forms and trackers, and shown in a locked-down frame that cannot run code or load anything by itself."),
                     h("li", null, "Remote images are blocked until you allow them, and then fetched without cookies."),
                     h("li", null, "Links open in your default browser. Camera, microphone, location and device access are denied."),

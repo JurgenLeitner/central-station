@@ -19,6 +19,8 @@ export interface Address {
 export interface AccountInfo {
     id: string;
     kind: AccountKind;
+    /** Gmail by either route (app password or Google sign-in): listed above the separator. */
+    gmail: boolean;
     email: string;
     /** Display name used as the sender name and in the sidebar. */
     name: string;

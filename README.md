@@ -23,10 +23,10 @@ There is no local mailbox. Messages and attachments are fetched when you open th
 ## Getting started
 
 1. Install: [docs/INSTALL.md](docs/INSTALL.md). The Windows installer asks where to install.
-2. For Gmail, create your own free Google OAuth client once: [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md).
-3. Add accounts with **Add account** at the bottom of the accounts column.
+2. Press **Add account** at the bottom of the accounts column.
+3. For Gmail, make an app password on Google's site and paste it in, about a minute per account: [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md).
 
-Most IMAP providers need an **app password** rather than your normal password. Central Station fills in the server settings for common providers and links to their help page.
+Most other providers also need an **app password** rather than your normal password. Central Station fills in the server settings for common providers and links to their help page.
 
 ## Privacy and security
 
@@ -34,7 +34,7 @@ No analytics, telemetry, crash reporting or AI. Message bodies are sanitised and
 
 ## Documentation
 
-[User guide](docs/USER_GUIDE.md) · [Install](docs/INSTALL.md) · [Google set-up](docs/GOOGLE_SETUP.md) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Testing](docs/TESTING.md) · [Security](SECURITY.md) · [Storage](STORAGE.md) · [Development](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/USER_GUIDE.md) · [Install](docs/INSTALL.md) · [Adding Gmail](docs/GOOGLE_SETUP.md) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Testing](docs/TESTING.md) · [Security](SECURITY.md) · [Storage](STORAGE.md) · [Development](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Licence
 

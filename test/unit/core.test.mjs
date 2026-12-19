@@ -1,6 +1,7 @@
 // Unit tests for the main-process and shared logic (compiled modules in dist/).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {test} from "node:test";
@@ -318,7 +319,7 @@ test("IMAP presets use encrypted connections", () => {
         assert.ok(["tls", "starttls"].includes(p.settings.imapSecurity), p.id);
         assert.ok(["tls", "starttls"].includes(p.settings.smtpSecurity), p.id);
         assert.ok(p.helpUrl === "" || p.helpUrl.startsWith("https://"), p.id);
-        assert.ok(!p.domains.some((d) => /outlook|hotmail|live\.com|gmail/.test(d)), `${p.id} covers a provider handled elsewhere`);
+        assert.ok(!p.domains.some((d) => /outlook|hotmail|live\.com/.test(d)), `${p.id} covers a provider that is not supported`);
     }
 });
 
@@ -351,4 +352,23 @@ test("updater compares versions and reads releases and checksums", () => {
     const sums = parseSums(`${"a".repeat(64)}  CentralStation-Setup-1.2.3.exe\n${"b".repeat(64)} *CentralStation-1.2.3.AppImage\n`);
     assert.equal(sums.get("CentralStation-Setup-1.2.3.exe"), "a".repeat(64));
     assert.equal(sums.get("CentralStation-1.2.3.AppImage"), "b".repeat(64));
+});
+
+test("Gmail with an app password is grouped with Gmail and does not save sent mail twice", () => {
+    const {AccountStore, isGmailAccount} = load("main/accounts.js");
+    const {isGoogleHost} = load("main/providers/presets.js");
+    const preset = IMAP_PRESETS.find((p) => p.id === "gmail");
+    assert.equal(preset.settings.saveSent, false);
+    assert.ok(isGoogleHost(preset.settings.imapHost));
+    assert.equal(isGoogleHost("imap.gmail.com.example.com"), false);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-acc-"));
+    try {
+        const store = new AccountStore(dir);
+        const add = (id, email, imap) => store.add({id, kind: "imap", email, name: "", color: "", signature: "", imap: {...imap, username: email, folders: {sent: "", drafts: "", trash: ""}}});
+        add("other-1", "a@yahoo.com", IMAP_PRESETS.find((p) => p.id === "yahoo").settings);
+        add("gmail-1", "a@example.com", preset.settings);
+        assert.deepEqual(new AccountStore(dir).all().map((a) => [a.id, isGmailAccount(a)]), [["gmail-1", true], ["other-1", false]]);
+    } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
 });

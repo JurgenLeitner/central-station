@@ -128,6 +128,24 @@ try {
         await shell.locator(".nav-item", {hasText: "Accounts"}).click();
     });
 
+    await check("the Gmail form asks for an app password and rejects a normal one", async () => {
+        await shell.screenshot({path: path.join(out, "settings-accounts.png")});
+        assert.equal(await shell.locator("details.advanced").evaluate((d) => d.open), false, "Google Cloud set-up is tucked away");
+        await shell.locator(".btn", {hasText: /^Add Gmail$/}).click();
+        const m = shell.locator(".modal");
+        await m.locator(".btn", {hasText: "Open app passwords"}).waitFor();
+        await m.locator('input[type="email"]').fill("someone@example.com");
+        await m.locator('input[type="password"]').fill("my-normal-password");
+        await m.locator(".btn.primary", {hasText: "Add account"}).click();
+        await m.locator(".form-error", {hasText: "16 letters"}).waitFor();
+        await m.locator('input[type="password"]').fill("");
+        await shell.screenshot({path: path.join(out, "add-gmail.png")});
+        await m.locator(".btn", {hasText: "Cancel"}).click();
+        await shell.locator("details.advanced > summary").click();
+        await shell.locator(".btn", {hasText: "Add with Google sign-in"}).waitFor();
+        await shell.screenshot({path: path.join(out, "settings-accounts-advanced.png")});
+    });
+
     await check("adds an IMAP account through the form", async () => {
         await shell.locator(".btn", {hasText: "Add other mail (IMAP)"}).click();
         const m = shell.locator(".modal");

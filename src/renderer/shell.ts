@@ -255,7 +255,7 @@ const setExpanded = (id: string, open: boolean): void => {
 };
 
 const accountMenu = (a: AccountInfo, x: number, y: number): void => {
-    const sameGroup = accounts.filter((o) => (o.kind === "gmail") === (a.kind === "gmail"));
+    const sameGroup = accounts.filter((o) => o.gmail === a.gmail);
     const idx = sameGroup.indexOf(a);
     contextMenu(x, y, [
         ...(a.kind !== "web"
@@ -372,7 +372,7 @@ const accountBlock = (a: AccountInfo): HTMLElement => {
     });
     block.addEventListener("dragover", (e) => {
         const src = account(dragId);
-        if (!src || src.id === a.id || (src.kind === "gmail") !== (a.kind === "gmail")) return;
+        if (!src || src.id === a.id || src.gmail !== a.gmail) return;
         e.preventDefault();
         const r = block.getBoundingClientRect();
         const after = e.clientY > r.top + r.height / 2;
@@ -392,8 +392,8 @@ const accountBlock = (a: AccountInfo): HTMLElement => {
 const renderSidebar = (): void => {
     const col = $("col-accounts");
     const scroll = col.querySelector(".side-scroll")?.scrollTop ?? 0;
-    const gmail = accounts.filter((a) => a.kind === "gmail");
-    const others = accounts.filter((a) => a.kind !== "gmail");
+    const gmail = accounts.filter((a) => a.gmail);
+    const others = accounts.filter((a) => !a.gmail);
     const canCompose = accounts.some((a) => a.kind !== "web");
     const list = h(
         "div",

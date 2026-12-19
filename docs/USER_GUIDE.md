@@ -4,7 +4,7 @@
 
 Add accounts with **Add account** at the bottom of the accounts column or in Settings > Accounts.
 
-- **Gmail**: needs your Google client once ([GOOGLE_SETUP.md](GOOGLE_SETUP.md)), then a browser sign-in per account.
+- **Gmail**: your address and an app password. **Open app passwords** takes you to the Google page where you make one; 2-Step Verification must be on. Step by step, and what to do if it does not work: [GOOGLE_SETUP.md](GOOGLE_SETUP.md). Signing in through your own Google Cloud project is possible under Settings > Accounts > Advanced.
 - **Other mail (IMAP)**: e-mail address, name and password. For Yahoo, AOL, iCloud, GMX, WEB.DE, mail.com, Fastmail, Zoho, Posteo and mailbox.org the servers are filled in and a hint says whether you need an app password. For anything else open **Server settings**. **Test connection** checks both servers.
 - **Tuta**: give it a name, then sign in on Tuta's own page inside the window. Its unread count shows in the column.
 
