@@ -175,4 +175,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--c-focus); o
     .btn .label { display: none; }
     .files { width: 200px; }
 }
+/* Narrow preview column: the tools move to a second line. */
+@media (max-width: 600px) {
+    .toolbar { height: auto; flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+    .tb-file { flex-basis: 100%; }
+    .tb-tools { flex-wrap: wrap; }
+    .files { width: 150px; }
+}
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }

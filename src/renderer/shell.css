@@ -561,6 +561,9 @@ body.selectable, .selectable { user-select: text; }
 .reader-scroll { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .reader-loading { padding: var(--s-6); color: var(--c-text-hint); text-align: center; }
 
+/* Attachment shown in the preview column: drawn by the main process over this box. */
+.att-host { flex: 1; min-height: 0; background: var(--c-reader); }
+
 /* Tuta / web accounts: the page itself is drawn by the main process over this box. */
 .web-host { position: relative; background: var(--c-reader); min-width: 0; }
 .web-host .web-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c-text-hint); }

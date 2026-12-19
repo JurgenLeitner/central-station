@@ -234,6 +234,7 @@ const applyState = async (s: ViewerState): Promise<void> => {
     const prev = state;
     state = s;
     if (prev === null && s.siblings.length > 1 && window.innerWidth > 900) filesOpen = true;
+    $("btn-fullscreen").hidden = s.embedded;
     renderFiles();
     if (s.status === "loading") {
         if (!current) {

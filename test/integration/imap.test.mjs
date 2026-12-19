@@ -174,6 +174,27 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
         assert.equal(sentList.items[0].hasAttachments, true);
     });
 
+    test("new mail is pushed without opening a folder first", async () => {
+        const fresh = new ImapProvider("acc3", "testuser@example.com", "", settings, "testpass");
+        try {
+            await fresh.verify();
+            assert.deepEqual((await fresh.poll()).newInbox, []);
+            const pushed = new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error("no push within 30 s")), 30_000);
+                fresh.onChange = (folder) => {
+                    clearTimeout(timer);
+                    resolve(folder);
+                };
+            });
+            await new Promise((r) => setTimeout(r, 1000)); // let the Inbox open
+            imap.appendMessage("INBOX", [], false, msg("Dan <dan@example.com>", "Pushed", "Just arrived"));
+            assert.equal(await pushed, "inbox");
+            assert.deepEqual((await fresh.poll()).newInbox.map((m) => m.subject), ["Pushed"]);
+        } finally {
+            await fresh.close();
+        }
+    });
+
     test("empties Trash", async () => {
         const page = await provider.list("inbox", null, "");
         await provider.trash("inbox", page.items.map((m) => m.id));

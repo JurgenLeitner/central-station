@@ -1,0 +1,47 @@
+# Testing
+
+## Automated
+
+No suite uses a real account.
+
+| Suite | Command | Covers |
+| --- | --- | --- |
+| Unit | `npm test` | IPC allow-list, preferences, theme contrast, message cleaning, building and parsing mail, Bcc per account type, Gmail against a fake API, Google sign-in flow, presets, Tuta network rules, updater, spreadsheet formulas |
+| IMAP/SMTP | `npm test` (needs `openssl`) | The provider against local servers: list, search, read, mark, Trash, restore, delete, drafts, send, Sent copy, pushed new mail |
+| End-to-end | `npm run test:e2e` (Linux: under `xvfb-run -a`) | The real app with a throw-away profile: add an account, read, blocked images, attachments in a window and in the preview column, reply and send, Trash, themes, no password or message text in any file of the profile |
+
+Screenshots go to `test/.artifacts/` (not committed).
+
+## By hand, before a release
+
+These need real accounts, so only the owner can do them, on their own computer. Never put real addresses or mail in the repository.
+
+**Gmail**
+- [ ] Set up the Google client with [GOOGLE_SETUP.md](GOOGLE_SETUP.md); add two accounts; both are still signed in after a restart.
+- [ ] Send a message with someone in **Bcc**: it arrives, and the other recipients cannot see the Bcc address.
+- [ ] Reply: the answer lands in the same conversation on gmail.com.
+- [ ] Delete and restore: the message is back in the **Inbox**.
+- [ ] Draft: save, reopen, send; it leaves Drafts. Delete forever and empty Trash.
+- [ ] Attachments, search, new-mail notification.
+
+**Other mail (IMAP)**
+- [ ] Add an account with an app password; send, receive, delete, restore.
+- [ ] Right after starting the app, without opening a folder, a new message raises a notification.
+
+**Tuta**
+- [ ] Sign in, restart: still signed in.
+- [ ] After a restart, the unread count shows without clicking the account.
+- [ ] Notifications appear, and stop when turned off in Settings > Notifications.
+
+**Windows**
+- [ ] The installer asks for the folder; installing on another drive works; desktop and Start menu shortcuts.
+- [ ] Tray icon, unread badge, start at login, close to tray.
+- [ ] Attachments open in a window and in the preview column, also after resizing and with a different interface size.
+- [ ] Portable exe keeps its data next to itself.
+
+**Arch / Omarchy**
+- [ ] pacman package and AppImage start under Hyprland; the window frame looks right.
+- [ ] Sign-ins survive a restart with `gnome-keyring` unlocked.
+
+**Updates**
+- [ ] From the second release on: the app offers the new version, checks it and installs it.

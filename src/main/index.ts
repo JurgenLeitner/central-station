@@ -187,6 +187,7 @@ async function bootstrap(): Promise<void> {
         },
         iconPath: process.platform === "linux" ? iconPath() : undefined,
         mainWindow: () => mainWindow?.win ?? null,
+        onInlineClosed: () => mainWindow?.send("attachment:closed", null),
         saveBytes: async (parent, name, data, ask) => {
             try {
                 const saved = await saveBytes(parent, name, data, ask, prefsStore.get());
@@ -277,6 +278,7 @@ async function bootstrap(): Promise<void> {
     registerIpc();
     createMainWindow();
     mail.start();
+    for (const a of accounts.all()) if (a.kind === "web") web.warm(a.id);
 
     const startMailto = mailtoArg(process.argv);
     if (startMailto) setTimeout(() => openCompose("new", null, null, null, startMailto), 1500);
@@ -531,6 +533,15 @@ const idsArg = (v: unknown): string[] => {
     return v as string[];
 };
 
+/** The page reports CSS pixels; native views are placed in window units (CSS pixels × zoom). */
+const viewBounds = (b: unknown): WebViewBounds | null => {
+    if (b === null) return null;
+    const o = b as WebViewBounds;
+    if (![o?.x, o?.y, o?.width, o?.height].every((n) => typeof n === "number" && Number.isFinite(n))) throw new Error("bad bounds");
+    const z = prefsStore.get().appearance.uiScale;
+    return {x: Math.round(o.x * z), y: Math.round(o.y * z), width: Math.max(0, Math.round(o.width * z)), height: Math.max(0, Math.round(o.height * z))};
+};
+
 const sanitizeCompose = (v: unknown): ComposeData => {
     const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
     const atts = Array.isArray(o["attachments"]) ? o["attachments"] : [];
@@ -737,13 +748,17 @@ function registerIpc(): void {
         return true;
     });
     handle("mail:refresh", (_e, accountId) => mail.refresh(typeof accountId === "string" ? accountId : null));
-    handle("mail:attachment", async (e, accountId, folder, id, index) => {
+    handle("mail:attachment", async (e, accountId, folder, id, index, inline) => {
         const acc = str(accountId, 64);
         const f = folderArg(folder);
         const msgId = str(id, 200);
         if (typeof index !== "number" || !Number.isInteger(index)) throw new Error("bad index");
-        await attachments.open({load: (i) => mail.attachment(acc, f, msgId, i)}, index, senderWin(e));
+        const source = {load: (i: number) => mail.attachment(acc, f, msgId, i)};
+        if (inline === true && fromMain(e)) await attachments.openInline(source, index);
+        else await attachments.open(source, index, senderWin(e));
     });
+    handle("attachment:bounds", (_e, b) => attachments.setInlineBounds(viewBounds(b)), true);
+    handle("attachment:close", () => attachments.closeInline(), true);
     handle("mail:save-attachment", async (e, accountId, folder, id, index) => {
         if (typeof index !== "number") throw new Error("bad index");
         const a = await mail.attachment(str(accountId, 64), folderArg(folder), str(id, 200), index);
@@ -808,14 +823,7 @@ function registerIpc(): void {
     // ---------------------------------------------------------------- web accounts
     handle(
         "web:bounds",
-        (_e, b) => {
-            if (b === null) return web.setBounds(null);
-            const o = b as WebViewBounds;
-            if (![o?.x, o?.y, o?.width, o?.height].every((n) => typeof n === "number" && Number.isFinite(n))) throw new Error("bad bounds");
-            // The page reports CSS pixels; the view is placed in window units (CSS pixels × zoom).
-            const z = prefsStore.get().appearance.uiScale;
-            web.setBounds({x: Math.round(o.x * z), y: Math.round(o.y * z), width: Math.max(0, Math.round(o.width * z)), height: Math.max(0, Math.round(o.height * z))});
-        },
+        (_e, b) => web.setBounds(viewBounds(b)),
         true,
     );
     handle(

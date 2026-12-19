@@ -244,18 +244,82 @@ try {
         await shell.screenshot({path: path.join(out, "main-window-dark.png")});
     });
 
-    await check("nothing is written to disk except settings and the account list", async () => {
-        const walk = (d) => fs.readdirSync(d, {withFileTypes: true}).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []));
-        const files = walk(profile).map((f) => path.relative(profile, f));
-        const text = files.filter((f) => !/\.(ldb|log|bin)$|Cache|GPUCache|Code Cache|DawnCache/.test(f)).map((f) => fs.readFileSync(path.join(profile, f), "latin1")).join("\n");
-        assert.doesNotMatch(text, /testpass/, "password must never be stored in clear text");
-        assert.doesNotMatch(text, /Friday works for me|Hello from Alice/, "message content must not be on disk");
+    await check("attachments can open in the preview column (setting)", async () => {
+        const views = () => app.evaluate(({webContents}) => webContents.getAllWebContents().filter((w) => w.getURL().startsWith("cstation://viewer/")).length);
+        const before = await views();
+        await shell.evaluate(() => window.cs.invoke("prefs:set", {reading: {attachmentView: "inline"}}));
+        // Opening and closing settings makes the page read the new preference, as for a user.
+        await shell.click("#btn-settings");
+        await shell.waitForSelector("#settings:not([hidden])");
+        await shell.click("#btn-settings");
+        await shell.waitForSelector("#mail:not([hidden])");
+        const windows = await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().length);
+        await shell.locator(".msg", {hasText: "Quarterly report"}).click();
+        await shell.locator(".att .a-name", {hasText: "numbers.csv"}).click();
+        await shell.waitForSelector(".att-host");
+        const inlineState = () =>
+            app.evaluate(async ({BrowserWindow}) => {
+                for (const w of BrowserWindow.getAllWindows())
+                    for (const v of w.contentView.children) {
+                        if (!v.webContents?.getURL().startsWith("cstation://viewer/")) continue;
+                        const page = await v.webContents.executeJavaScript(`({name: document.getElementById("file-name").textContent, busy: document.getElementById("overlay").classList.contains("show")})`);
+                        return {...page, bounds: v.getBounds()};
+                    }
+                return null;
+            });
+        let st = null;
+        for (let i = 0; i < 60 && !(st?.name === "numbers.csv" && !st.busy); i++) {
+            await sleep(250);
+            st = await inlineState();
+        }
+        assert.equal(st?.name, "numbers.csv");
+        assert.equal(st.busy, false, "the attachment is rendered");
+        const box = await shell.locator(".att-host").boundingBox();
+        assert.ok(Math.abs(st.bounds.x - box.x) <= 1 && Math.abs(st.bounds.width - box.width) <= 1 && Math.abs(st.bounds.height - box.height) <= 1, "drawn over the preview column");
+        assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().length), windows, "no extra window");
+        const png = await app.evaluate(async ({BrowserWindow}) => {
+            for (const w of BrowserWindow.getAllWindows()) for (const v of w.contentView.children) if (v.webContents?.getURL().startsWith("cstation://viewer/")) return (await v.webContents.capturePage()).toPNG().toString("base64");
+            return "";
+        });
+        fs.writeFileSync(path.join(out, "attachment-inline.png"), Buffer.from(png, "base64"));
+        await shell.click(".att-back");
+        await shell.waitForSelector(".body-frame");
+        for (let i = 0; i < 20 && (await views()) > before; i++) await sleep(100);
+        assert.equal(await views(), before, "the viewer is released");
+        // Choosing another message releases it too.
+        await shell.locator(".att .a-name", {hasText: "numbers.csv"}).click();
+        await shell.waitForSelector(".att-host");
+        await shell.locator(".msg", {hasText: "Welcome aboard"}).click();
+        await shell.waitForSelector(".body-frame");
+        for (let i = 0; i < 20 && (await views()) > before; i++) await sleep(100);
+        assert.equal(await views(), before, "the viewer is released when the message changes");
     });
 
     await check("no errors in the app pages", async () => {
         const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT/.test(e));
         assert.deepEqual(relevant, []);
     });
+
+    // Windows locks some files while the app runs, so look again (at every file) once it has quit.
+    const scan = (allowLocked) => {
+        const walk = (d) => fs.readdirSync(d, {withFileTypes: true}).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.isFile() ? [path.join(d, e.name)] : []));
+        const files = walk(profile);
+        assert.ok(files.some((f) => path.basename(f) === "accounts.json"), "the profile was found");
+        for (const f of files) {
+            let data;
+            try {
+                data = fs.readFileSync(f);
+            } catch (e) {
+                if (allowLocked && ["EBUSY", "EPERM", "EACCES", "ENOENT"].includes(e.code)) continue;
+                throw e;
+            }
+            for (const secret of ["testpass", "Friday works for me", "Hello from Alice"])
+                for (const enc of ["utf8", "utf16le"]) assert.ok(!data.includes(Buffer.from(secret, enc)), `"${secret}" found in ${path.relative(profile, f)}`);
+        }
+    };
+    await check("no password or message text on disk while running", async () => scan(true));
+    await app.close();
+    await check("no password or message text in any file after quitting", async () => scan(false));
 } finally {
     await app.close().catch(() => undefined);
     imap.close?.();

@@ -50,6 +50,8 @@ export interface ViewerState {
     canSwitch: boolean;
     /** The file was opened in an external application during this preview. */
     openedExternally: boolean;
+    /** Shown inside the preview column of the main window instead of a window of its own. */
+    embedded: boolean;
 }
 
 export interface ViewerTheme {

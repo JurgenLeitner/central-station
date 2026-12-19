@@ -44,6 +44,8 @@ const INVOKE = new Set([
     "mail:attachment",
     "mail:save-attachment",
     "mail:trust-sender",
+    "attachment:bounds",
+    "attachment:close",
     "window:open-message",
     "window:compose",
     "window:close",
@@ -57,7 +59,7 @@ const INVOKE = new Set([
     "web:select",
     "web:reload",
 ]);
-const EVENTS = new Set(["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command"]);
+const EVENTS = new Set(["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed"]);
 
 contextBridge.exposeInMainWorld("cs", {
     invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {

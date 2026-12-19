@@ -167,7 +167,7 @@ export class ImapProvider implements MailProvider {
         }
     }
 
-    private scheduleInbox(): void {
+    private scheduleInbox(delay = 1500): void {
         if (this.inboxTimer) clearTimeout(this.inboxTimer);
         this.inboxTimer = setTimeout(() => {
             this.inboxTimer = null;
@@ -177,7 +177,7 @@ export class ImapProvider implements MailProvider {
                 const lock = await c.getMailboxLock(this.paths.inbox);
                 lock.release();
             })().catch(() => undefined);
-        }, 1500);
+        }, delay);
     }
 
     async verify(): Promise<void> {
@@ -344,6 +344,8 @@ export class ImapProvider implements MailProvider {
     async poll(): Promise<{newInbox: MessageSummary[]}> {
         const c = await this.connection();
         await this.folders();
+        // Servers push new mail (IDLE) only for the open folder: open the Inbox after every (re)connect.
+        if (!c.mailbox && !this.inboxTimer) this.scheduleInbox(0);
         const s = await c.status("INBOX", {uidNext: true});
         const next = s ? (s.uidNext ?? null) : null;
         const prev = this.lastUidNext;

@@ -18,6 +18,8 @@ Test-only environment variables work in unpackaged builds only: `CS_TEST_PROFILE
 
 Tests never use real accounts. The end-to-end test starts hoodiecrow-imap and smtp-server with a throw-away certificate, adds an account through the UI and reads, previews, replies, sends, deletes and restores.
 
+GitHub rulesets block deleting or force-pushing `main`, and moving or deleting `v*` tags: a moved tag would rebuild a release and break its published checksums.
+
 Releases: bump `version` in `package.json`, update `CHANGELOG.md`, push a tag `vX.Y.Z`. GitHub Actions tests, builds Windows and Linux packages, writes `SHA256SUMS-*.txt` and attaches everything to the release. The in-app updater relies on these file names.
 
 The repository must never contain personal data: no real addresses, tokens or client IDs, also not in tests or screenshots.

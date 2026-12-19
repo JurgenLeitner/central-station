@@ -764,10 +764,15 @@ export class SettingsPanel {
     private downloads(): Node[] {
         const d = this.prefs.downloads;
         return [
-            ...this.header("Attachments", "Clicking an attachment opens it in the preview window, held in memory only. Nothing is written to disk unless you save it."),
+            ...this.header("Attachments", "Clicking an attachment opens a preview, held in memory only. Nothing is written to disk unless you save it."),
             this.group(
                 "Preview",
-                this.note("The preview window shows PDF, Word, Excel, PowerPoint, images, text, CSV, audio, video, HTML (without scripts or remote content) and archive listings, all on this computer. Macros and scripts never run, and closing the window releases the file."),
+                this.row(
+                    "Open attachments in",
+                    "Applies to the preview column. Messages in their own window always use a separate preview window.",
+                    this.segmented("att-view", [["window", "Separate window"], ["inline", "Preview column"]], this.prefs.reading.attachmentView, (v) => void this.set({reading: {attachmentView: v}})),
+                ),
+                this.note("The preview shows PDF, Word, Excel, PowerPoint, images, text, CSV, audio, video, HTML (without scripts or remote content) and archive listings, all on this computer. Macros and scripts never run, and closing the preview releases the file."),
             ),
             this.group(
                 "Saving",

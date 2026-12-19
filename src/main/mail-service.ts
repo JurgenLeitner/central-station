@@ -128,6 +128,8 @@ export class MailService extends EventEmitter {
         np.onChange = (folder) => {
             void this.refreshCounts(id);
             this.emit("changed", {accountId: id, folder});
+            // Pushed by the server: notify now instead of at the next timed check.
+            if (folder === "inbox") void this.checkNewMail(id).catch(() => undefined);
         };
         this.providers.set(id, np);
         return np;
@@ -178,6 +180,13 @@ export class MailService extends EventEmitter {
         }
     }
 
+    private async checkNewMail(id: string): Promise<void> {
+        const {newInbox} = await this.run(id, (p) => p.poll());
+        if (!newInbox.length) return;
+        this.emit("new-mail", {accountId: id, items: newInbox} satisfies NewMail);
+        this.emit("changed", {accountId: id, folder: "inbox"});
+    }
+
     private async pollAll(): Promise<void> {
         if (this.polling) return;
         this.polling = true;
@@ -185,12 +194,8 @@ export class MailService extends EventEmitter {
             for (const a of this.deps.accounts.all()) {
                 if (a.kind === "web" || !this.secret(a.id)) continue;
                 try {
-                    const {newInbox} = await this.run(a.id, (p) => p.poll());
+                    await this.checkNewMail(a.id);
                     await this.refreshCounts(a.id);
-                    if (newInbox.length) {
-                        this.emit("new-mail", {accountId: a.id, items: newInbox} satisfies NewMail);
-                        this.emit("changed", {accountId: a.id, folder: "inbox"});
-                    }
                 } catch {
                     /* reported through status */
                 }
@@ -406,7 +411,8 @@ export class MailService extends EventEmitter {
 
     async send(data: ComposeData): Promise<void> {
         const from = this.sender(data.accountId);
-        const built = await buildMessage(data, from, false);
+        // Gmail delivers to the addresses in the headers, so Bcc has to stay in; Gmail strips it on delivery.
+        const built = await buildMessage(data, from, false, this.deps.accounts.get(data.accountId)?.kind === "gmail");
         await this.run(data.accountId, (p) => p.send({raw: built.raw, recipients: built.recipients, from: from.address}));
         if (data.draftId) {
             const draftId = data.draftId;

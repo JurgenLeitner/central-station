@@ -118,6 +118,11 @@ export class WebAccounts {
             .catch((e) => log.warn("capture failed", (e as Error).message));
     }
 
+    /** Load an account in the background so its unread count and notifications work before it is opened. */
+    warm(accountId: string): void {
+        this.view(accountId);
+    }
+
     select(accountId: string | null): void {
         this.active = accountId;
         if (accountId) this.view(accountId);

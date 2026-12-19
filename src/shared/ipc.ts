@@ -43,6 +43,8 @@ export const INVOKE_CHANNELS = [
     "mail:attachment",
     "mail:save-attachment",
     "mail:trust-sender",
+    "attachment:bounds",
+    "attachment:close",
     "window:open-message",
     "window:compose",
     "window:close",
@@ -58,7 +60,7 @@ export const INVOKE_CHANNELS = [
 ] as const;
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 
-export const EVENT_CHANNELS = ["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command"] as const;
+export const EVENT_CHANNELS = ["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed"] as const;
 export type EventChannel = (typeof EVENT_CHANNELS)[number];
 
 export const APP_ACTIONS = [

@@ -18,6 +18,7 @@ const {cleanHtml, pageFor, MAIL_CSP} = load("main/render.js");
 const {parseMessage, buildMessage} = load("main/mime.js");
 const {replyData, mailtoData, newMessage} = load("main/compose-data.js");
 const {summaryFromGmail, GmailProvider} = load("main/providers/gmail.js");
+const {MailService} = load("main/mail-service.js");
 const {hasAttachment} = load("main/providers/imap.js");
 const {IMAP_PRESETS} = load("main/providers/presets.js");
 const {parseAddressHeader} = load("main/addresses.js");
@@ -260,6 +261,22 @@ test("Gmail provider talks to the API with a renewed token", async () => {
     const polled = await g.poll();
     assert.deepEqual(polled.newInbox.map((m) => m.id), []); // m2 metadata has no UNREAD label, so it is not new-unread
     assert.equal(tokenCalls, 1, "token is reused while valid");
+});
+
+test("Gmail gets the Bcc header (it has no envelope); SMTP accounts never do", async () => {
+    const sentBy = async (kind) => {
+        const svc = new MailService({accounts: {get: () => ({id: "a", kind, email: "me@example.com", name: ""})}});
+        let msg;
+        svc.run = async (_id, fn) => fn({send: async (m) => void (msg = m)});
+        svc.refreshCounts = async () => {};
+        await svc.send({accountId: "a", to: "to@example.com", cc: "", bcc: "hidden@example.com", subject: "s", html: "", text: "x", plain: true, attachments: [], inReplyTo: "", references: [], draftId: null});
+        return msg;
+    };
+    const gmail = await sentBy("gmail");
+    assert.match(gmail.raw.toString(), /^Bcc: hidden@example\.com\r$/m);
+    const imap = await sentBy("imap");
+    assert.doesNotMatch(imap.raw.toString(), /^Bcc:/im);
+    assert.deepEqual(imap.recipients, ["to@example.com", "hidden@example.com"]);
 });
 
 test("Google sign-in completes the loopback flow with PKCE", async () => {

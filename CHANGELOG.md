@@ -8,7 +8,7 @@ First release.
 - Accounts column with Gmail above a separator, other mail below; drag or arrows to reorder.
 - Inbox, Sent, Drafts and Trash per account; message list with search, multi-select and keyboard shortcuts; preview column; message windows on double-click.
 - Compose with formatting or plain text, attachments (also by drag and drop), drafts with autosave, reply, reply all, forward, signatures.
-- Attachment preview window from Calyx.
+- Attachment preview from Calyx, in its own window or in the preview column.
 - Remote images blocked until allowed, then fetched without cookies; trusted senders.
 - Six themes plus accent colours, density and list styles.
 - Tray with unread count, notifications, start at login, shortcuts, `mailto:` handling.

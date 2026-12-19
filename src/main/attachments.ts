@@ -1,5 +1,5 @@
 /**
- * Attachment viewer windows.
+ * Attachment viewer: windows of its own, or (setting) the preview column of the main window.
  *
  * Attachments come from messages already held in memory (see MailService). The
  * bytes stay in the main process while a viewer shows them and are released when
@@ -17,9 +17,10 @@ import {execFile} from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import {app, BrowserWindow, dialog, ipcMain, screen, session, shell, type IpcMainInvokeEvent, type Session} from "electron";
+import {app, BrowserWindow, dialog, ipcMain, screen, session, shell, WebContentsView, type IpcMainInvokeEvent, type Session, type WebContents, type WebPreferences} from "electron";
 
 import {formatSize} from "../shared/format.js";
+import type {WebViewBounds} from "../shared/ipc.js";
 import {describeFile, MAX_PREVIEW_BYTES, VIEWER_ORIGIN, type PreviewFileMeta, type ViewerState, type ViewerTheme} from "../shared/viewer.js";
 import {APP_NAME, PREVIEW_PARTITION} from "./constants.js";
 import {createLogger} from "./logger.js";
@@ -37,7 +38,11 @@ export interface AttachmentSource {
 
 interface Viewer {
     key: string;
+    /** Window the viewer is shown in: its own, or the main window when `view` is set. */
     win: BrowserWindow;
+    wc: WebContents;
+    /** Set for a viewer shown inside the main window's preview column. */
+    view: WebContentsView | null;
     source: AttachmentSource;
     state: ViewerState;
     data: Buffer | null;
@@ -49,8 +54,29 @@ export interface AttachmentDeps {
     theme: () => ViewerTheme;
     iconPath: string | undefined;
     mainWindow: () => BrowserWindow | null;
+    /** The viewer in the preview column closed itself (Escape, Ctrl+W, crash). */
+    onInlineClosed: () => void;
     saveBytes: (parent: BrowserWindow | null, name: string, data: Buffer, ask: boolean) => Promise<string | null>;
 }
+
+const viewerPreferences = (): WebPreferences => ({
+    partition: PREVIEW_PARTITION,
+    preload: path.join(__dirname, "..", "preload", "viewer.js"),
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    nodeIntegrationInSubFrames: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    plugins: false,
+    spellcheck: false,
+    devTools: devToolsAllowed(),
+    navigateOnDragDrop: false,
+    safeDialogs: true,
+    enableWebSQL: false,
+    v8CacheOptions: "none",
+    autoplayPolicy: "document-user-activation-required",
+});
 
 export class AttachmentService {
     private readonly viewers = new Map<number, Viewer>();
@@ -58,6 +84,8 @@ export class AttachmentService {
     private previewSession: Session | null = null;
     private aclApplied = false;
     private saveDir: string | null = null;
+    private inline: Viewer | null = null;
+    private inlineBounds: WebViewBounds | null = null;
 
     constructor(private readonly deps: AttachmentDeps) {}
 
@@ -118,47 +146,87 @@ export class AttachmentService {
             autoHideMenuBar: true,
             backgroundColor: theme.vars["--c-reader"] ?? "#ffffff",
             icon: this.deps.iconPath,
-            webPreferences: {
-                partition: PREVIEW_PARTITION,
-                preload: path.join(__dirname, "..", "preload", "viewer.js"),
-                sandbox: true,
-                contextIsolation: true,
-                nodeIntegration: false,
-                nodeIntegrationInSubFrames: false,
-                webSecurity: true,
-                allowRunningInsecureContent: false,
-                plugins: false,
-                spellcheck: false,
-                devTools: devToolsAllowed(),
-                navigateOnDragDrop: false,
-                safeDialogs: true,
-                enableWebSQL: false,
-                v8CacheOptions: "none",
-                autoplayPolicy: "document-user-activation-required",
-            },
+            webPreferences: viewerPreferences(),
         });
         win.setMenuBarVisibility(false);
-        const viewer: Viewer = {
-            key: crypto.randomUUID(),
-            win,
-            source,
-            data: null,
-            tempDir: null,
-            state: {seq: 0, status: "loading", message: "Opening the attachment…", file: null, siblings: [], currentIndex: -1, canSwitch: false, openedExternally: false},
-        };
+        const viewer = this.register(source, win, win.webContents, null);
         const id = win.webContents.id;
-        this.viewers.set(id, viewer);
-        win.webContents.on("will-frame-navigate", (e) => {
-            if (!e.isMainFrame && !/^cstation:\/\/render\/renderer\/render\/render\.html$/.test(e.url) && !/^about:(blank|srcdoc)$/.test(e.url)) e.preventDefault();
-        });
-        win.webContents.on("before-input-event", (e, input) => this.viewerShortcut(viewer, e, input));
-        win.webContents.on("render-process-gone", (_e, d) => {
-            log.warn("viewer renderer gone", d.reason);
-            if (!win.isDestroyed()) win.close();
-        });
         win.on("closed", () => this.releaseViewer(id));
         win.once("ready-to-show", () => win.show());
         void win.loadURL(VIEWER_ENTRY);
+        return viewer;
+    }
+
+    /** Show an attachment inside the main window; the page reports where with setInlineBounds. */
+    async openInline(source: AttachmentSource, index: number): Promise<void> {
+        const host = this.deps.mainWindow();
+        if (!host || host.isDestroyed()) return;
+        this.closeInline();
+        const view = new WebContentsView({webPreferences: viewerPreferences()});
+        view.setBackgroundColor(this.deps.theme().vars["--c-reader"] ?? "#ffffff");
+        const viewer = this.register(source, host, view.webContents, view);
+        this.inline = viewer;
+        host.contentView.addChildView(view);
+        this.layoutInline();
+        void view.webContents.loadURL(VIEWER_ENTRY);
+        await this.loadIndex(viewer, index);
+    }
+
+    setInlineBounds(b: WebViewBounds | null): void {
+        this.inlineBounds = b;
+        this.layoutInline();
+    }
+
+    private layoutInline(): void {
+        const view = this.inline?.view;
+        if (!view) return;
+        const b = this.inlineBounds;
+        const show = !!b && b.width > 20 && b.height > 20;
+        if (show) view.setBounds(b);
+        view.setVisible(show);
+    }
+
+    closeInline(): void {
+        const v = this.inline;
+        if (!v?.view) return;
+        this.inline = null;
+        this.inlineBounds = null;
+        if (!v.win.isDestroyed()) v.win.contentView.removeChildView(v.view);
+        const id = v.wc.id;
+        if (!v.wc.isDestroyed()) v.wc.close();
+        this.releaseViewer(id);
+    }
+
+    /** Close from inside the viewer. */
+    private dismiss(v: Viewer): void {
+        if (!v.view) {
+            if (!v.win.isDestroyed()) v.win.close();
+        } else if (this.inline === v) {
+            this.closeInline();
+            this.deps.onInlineClosed();
+        }
+    }
+
+    private register(source: AttachmentSource, win: BrowserWindow, wc: WebContents, view: WebContentsView | null): Viewer {
+        const viewer: Viewer = {
+            key: crypto.randomUUID(),
+            win,
+            wc,
+            view,
+            source,
+            data: null,
+            tempDir: null,
+            state: {seq: 0, status: "loading", message: "Opening the attachment…", file: null, siblings: [], currentIndex: -1, canSwitch: false, openedExternally: false, embedded: !!view},
+        };
+        this.viewers.set(wc.id, viewer);
+        wc.on("will-frame-navigate", (e) => {
+            if (!e.isMainFrame && !/^cstation:\/\/render\/renderer\/render\/render\.html$/.test(e.url) && !/^about:(blank|srcdoc)$/.test(e.url)) e.preventDefault();
+        });
+        wc.on("before-input-event", (e, input) => this.viewerShortcut(viewer, e, input));
+        wc.on("render-process-gone", (_e, d) => {
+            log.warn("viewer renderer gone", d.reason);
+            this.dismiss(viewer);
+        });
         return viewer;
     }
 
@@ -166,7 +234,7 @@ export class AttachmentService {
         this.setViewerState(v, {status: "loading", message: "Opening the attachment…", currentIndex: index});
         try {
             const r = await v.source.load(index);
-            if (v.win.isDestroyed()) return;
+            if (v.wc.isDestroyed()) return;
             const siblings = r.siblings.map((s) => ({index: s.index, name: s.name, sizeLabel: formatSize(s.size)}));
             const meta: PreviewFileMeta = {...describeFile(r.name, r.mime, r.data.length), size: r.data.length};
             if (r.data.length > MAX_PREVIEW_BYTES) {
@@ -175,8 +243,12 @@ export class AttachmentService {
                 return;
             }
             v.data = r.data;
-            v.win.setTitle(`${meta.name} — ${APP_NAME} Viewer`);
+            if (!v.view) v.win.setTitle(`${meta.name} — ${APP_NAME} Viewer`);
             this.setViewerState(v, {seq: v.state.seq + 1, status: "ready", message: "", file: meta, siblings, canSwitch: siblings.length > 1, currentIndex: index});
+            if (v.view) {
+                v.wc.focus();
+                return;
+            }
             if (v.win.isMinimized()) v.win.restore();
             v.win.focus();
         } catch (e) {
@@ -190,7 +262,7 @@ export class AttachmentService {
         const key = input.key.toLowerCase();
         const send = (k: string) => {
             e.preventDefault();
-            if (!v.win.isDestroyed()) v.win.webContents.send("viewer:key", k);
+            if (!v.wc.isDestroyed()) v.wc.send("viewer:key", k);
         };
         if (mod && key === "f") return send("find");
         if (key === "f3") return send(input.shift ? "find-prev" : "find-next");
@@ -206,12 +278,12 @@ export class AttachmentService {
         if (key === "escape") {
             e.preventDefault();
             if (v.win.isFullScreen()) v.win.setFullScreen(false);
-            else v.win.close();
+            else this.dismiss(v);
             return;
         }
         if (mod && key === "w") {
             e.preventDefault();
-            v.win.close();
+            this.dismiss(v);
             return;
         }
         if (mod && (key === "p" || key === "r")) e.preventDefault();
@@ -219,7 +291,7 @@ export class AttachmentService {
 
     private setViewerState(v: Viewer, patch: Partial<ViewerState>): void {
         v.state = {...v.state, ...patch};
-        if (!v.win.isDestroyed()) v.win.webContents.send("viewer:state", v.state);
+        if (!v.wc.isDestroyed()) v.wc.send("viewer:state", v.state);
     }
 
     private releaseViewer(id: number): void {
@@ -235,12 +307,13 @@ export class AttachmentService {
     }
 
     closeAll(): void {
+        this.closeInline();
         for (const v of [...this.viewers.values()]) if (!v.win.isDestroyed()) v.win.destroy();
     }
 
     pushTheme(): void {
         const theme = this.deps.theme();
-        for (const v of this.viewers.values()) if (!v.win.isDestroyed()) v.win.webContents.send("viewer:theme", theme);
+        for (const v of this.viewers.values()) if (!v.wc.isDestroyed()) v.wc.send("viewer:theme", theme);
     }
 
     // ---------------------------------------------------------- temp files
@@ -305,7 +378,7 @@ export class AttachmentService {
             ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
                 const v = this.viewers.get(event.sender.id);
                 const frameUrl = event.senderFrame?.url ?? "";
-                if (!v || v.win.webContents !== event.sender || !frameUrl.startsWith(`${VIEWER_ORIGIN}/`)) throw new Error("forbidden");
+                if (!v || v.wc !== event.sender || !frameUrl.startsWith(`${VIEWER_ORIGIN}/`)) throw new Error("forbidden");
                 return fn(v, ...args);
             });
 

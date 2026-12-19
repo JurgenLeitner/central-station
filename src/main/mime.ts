@@ -75,8 +75,12 @@ export interface BuiltMessage {
     recipients: string[];
 }
 
-/** Build an RFC 5322 message from the compose form. `forDraft` keeps the Bcc header. */
-export const buildMessage = async (data: ComposeData, from: Address, forDraft: boolean): Promise<BuiltMessage> => {
+/**
+ * Build an RFC 5322 message from the compose form. Drafts always keep the Bcc header. Sent mail
+ * keeps it only with `keepBcc`, for Gmail: its API has no envelope, so it reads the recipients from
+ * the headers and removes Bcc itself before delivery. SMTP must never get the header.
+ */
+export const buildMessage = async (data: ComposeData, from: Address, forDraft: boolean, keepBcc = forDraft): Promise<BuiltMessage> => {
     const to = parseRecipients(data.to);
     const cc = parseRecipients(data.cc);
     const bcc = parseRecipients(data.bcc);
@@ -100,8 +104,7 @@ export const buildMessage = async (data: ComposeData, from: Address, forDraft: b
         headers: {"X-Mailer": undefined as unknown as string},
     } as never);
     const node = composer.compile();
-    // Drafts keep Bcc so it is still there when the draft is opened again; sent mail never shows it.
-    (node as unknown as {keepBcc: boolean}).keepBcc = forDraft;
+    (node as unknown as {keepBcc: boolean}).keepBcc = keepBcc;
     const raw = await node.build();
     return {raw, recipients};
 };

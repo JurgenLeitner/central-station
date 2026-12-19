@@ -34,7 +34,7 @@ No analytics, telemetry, crash reporting or AI. Message bodies are sanitised and
 
 ## Documentation
 
-[User guide](docs/USER_GUIDE.md) · [Install](docs/INSTALL.md) · [Google set-up](docs/GOOGLE_SETUP.md) · [Architecture](ARCHITECTURE.md) · [Security](SECURITY.md) · [Storage](STORAGE.md) · [Development](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
+[User guide](docs/USER_GUIDE.md) · [Install](docs/INSTALL.md) · [Google set-up](docs/GOOGLE_SETUP.md) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Testing](docs/TESTING.md) · [Security](SECURITY.md) · [Storage](STORAGE.md) · [Development](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Licence
 

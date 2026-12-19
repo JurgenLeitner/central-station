@@ -18,7 +18,7 @@ Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F fo
 
 ## Attachments
 
-Click an attachment name to preview it in its own window, or the download arrow to save it. Settings > Attachments sets whether you are asked where to save.
+Click an attachment name to preview it in its own window, or the download arrow to save it. Settings > Attachments sets whether previews open in their own window or in the preview column (**Back to message** or Esc returns to the message), and whether you are asked where to save.
 
 ## Writing
 

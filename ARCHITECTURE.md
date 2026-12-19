@@ -12,7 +12,8 @@ Electron 45 + TypeScript (compiled with `tsc`, no bundler).
 - `render.ts`: sanitise bodies, inline allowed remote images, serve pages from memory.
 - `cache.ts`: encrypted header cache on disk; in-memory message cache.
 - `vault.ts`: secrets encrypted with `safeStorage`.
-- `webaccounts.ts`: Tuta in a `WebContentsView` placed over the main area; unread count from the page title.
+- `webaccounts.ts`: Tuta in a `WebContentsView` placed over the main area, loaded at start; unread count from the page title.
+- Bcc: SMTP gets the recipients separately, so the header is left out. The Gmail API reads them from the headers, so it is kept there and Gmail removes it on delivery.
 - `attachments.ts`, `window.ts`, `desktop.ts`, `integration.ts`, `updater.ts`, `storage.ts`, `security.ts`, `network.ts`: from Calyx, adapted.
 
 ## Renderer (`src/renderer`)
@@ -20,7 +21,7 @@ Electron 45 + TypeScript (compiled with `tsc`, no bundler).
 - `index.html` + `shell.ts`: accounts column, message list, preview, Tuta host, toasts, badge.
 - `settings.ts`: settings panel and the add-account flows.
 - `message.html/ts`: a message in its own window. `compose.html/ts`: compose window.
-- `viewer/`, `render/`: the attachment preview window (PDF.js, docx-preview, SheetJS, own PowerPoint renderer).
+- `viewer/`, `render/`: the attachment preview, in its own window or over the preview column (PDF.js, docx-preview, SheetJS, own PowerPoint renderer).
 
 ## Shared (`src/shared`)
 

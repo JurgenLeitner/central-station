@@ -942,8 +942,48 @@ const renderDetail = (d: MessageDetail): void => {
     );
 };
 
-const openAttachment = async (d: MessageDetail, index: number): Promise<void> => {
+/** Box in the preview column over which the main process draws the attachment viewer. */
+let attHost: HTMLElement | null = null;
+const reportAttBounds = (): void => {
+    if (!attHost) return;
+    if (!attHost.isConnected) {
+        // Another message, folder or account replaced it: release the attachment.
+        attHost = null;
+        attObserver.disconnect();
+        void invoke("attachment:close");
+        return;
+    }
+    const r = attHost.getBoundingClientRect();
+    void invoke("attachment:bounds", r.width ? {x: r.left, y: r.top, width: r.width, height: r.height} : null);
+};
+const attObserver = new ResizeObserver(reportAttBounds);
+window.addEventListener("resize", reportAttBounds);
+
+const showInline = async (d: MessageDetail, index: number): Promise<void> => {
+    const host = h("div", {class: "att-host", "aria-label": "Attachment"});
+    $("col-reader").replaceChildren(
+        h(
+            "div",
+            {class: "reader-bar"},
+            h("button", {class: "btn ghost att-back", title: "Back to the message (Esc)", on: {click: () => renderDetail(d)}}, icon("chevronLeft"), "Back to message"),
+            h("span", {class: "spacer"}),
+            iconButton("external", "Open in a window", () => {
+                renderDetail(d);
+                void openAttachment(d, index, true);
+            }),
+        ),
+        host,
+    );
+    attObserver.disconnect();
+    attHost = host;
+    const opened = invoke("mail:attachment", d.accountId, d.folder, d.id, index, true);
+    attObserver.observe(host);
+    await opened;
+};
+
+const openAttachment = async (d: MessageDetail, index: number, ownWindow = false): Promise<void> => {
     try {
+        if (!ownWindow && prefs?.reading.attachmentView === "inline") return await showInline(d, index);
         await invoke("mail:attachment", d.accountId, d.folder, d.id, index);
     } catch (e) {
         toast({kind: "error", message: errorText(e)});
@@ -1023,6 +1063,9 @@ b.on("mail:accounts", (p) => {
 });
 b.on("mail:counts", (p) => applyCounts(p as Parameters<typeof applyCounts>[0]));
 b.on("mail:changed", (p) => onChanged(p as ChangedEvent));
+b.on("attachment:closed", () => {
+    if (attHost?.isConnected && detail) renderDetail(detail);
+});
 b.on("mail:select", (p) => {
     const r = p as SelectRequest;
     if (account(r.accountId)) void selectFolder(r.accountId, r.folder);
@@ -1038,6 +1081,7 @@ document.addEventListener("keydown", (e) => {
 settings.onAccountsChanged = () => void invoke<AccountInfo[]>("accounts:list").then(applyAccounts);
 
 void (async () => {
+    void invoke("attachment:close"); // left over if this page was reloaded
     prefs = await invoke<Prefs>("prefs:get");
     applyWidths();
     renderReaderEmpty();

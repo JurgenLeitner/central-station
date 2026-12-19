@@ -13,6 +13,7 @@ export type Density = "compact" | "comfortable" | "spacious";
 export type SelectionStyle = "tint" | "fill" | "outline";
 export type UnreadStyle = "bold" | "accent" | "tint";
 export type ReadStyle = "muted" | "plain";
+export type AttachmentView = "window" | "inline";
 export type DownloadMode = "ask" | "folder";
 
 export interface Prefs {
@@ -47,6 +48,8 @@ export interface Prefs {
         trustedSenders: string[];
         /** Show dates as "12 Dec 2026" instead of "Yesterday" / weekday names. */
         actualDates: boolean;
+        /** Where attachments from the preview column open: their own window, or the column itself. */
+        attachmentView: AttachmentView;
     };
     notifications: {
         enabled: boolean;
@@ -125,6 +128,7 @@ export const defaultPrefs = (): Prefs => ({
         markReadAfter: 1,
         trustedSenders: [],
         actualDates: false,
+        attachmentView: "window",
     },
     notifications: {
         enabled: true,
@@ -244,6 +248,7 @@ export const sanitizePrefs = (input: unknown): Prefs => {
             markReadAfter: [-1, 0, 1, 3].includes(r["markReadAfter"] as number) ? (r["markReadAfter"] as number) : d.reading.markReadAfter,
             trustedSenders: stringList(r["trustedSenders"], 2000, (x) => /^[^\s@]+@[^\s@]+$/.test(x)).map((x) => x.toLowerCase()),
             actualDates: bool(r["actualDates"], d.reading.actualDates),
+            attachmentView: oneOf(r["attachmentView"], ["window", "inline"] as const, d.reading.attachmentView),
         },
         notifications: {
             enabled: bool(n["enabled"], d.notifications.enabled),
