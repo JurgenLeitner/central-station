@@ -3,7 +3,7 @@
  *
  * Central Station keeps no mailbox archive. The data folder holds settings, the
  * account list, the encrypted credential vault, the small encrypted header
- * cache, Chromium's own engine data, and Tuta's web data for Tuta accounts.
+ * cache, Chromium's own engine data, and the website data of Tuta and Yahoo website accounts.
  * The allowance is a managed soft limit: caches are cleaned when the total
  * goes over it, and the user is told if it still cannot be met.
  */

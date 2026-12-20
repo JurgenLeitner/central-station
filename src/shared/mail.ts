@@ -19,6 +19,10 @@ export const SECTION_LABELS: Record<SectionId, string> = {primary: "Primary", pr
 export type SectionDots = Partial<Record<OtherSection, boolean>>;
 
 export type AccountKind = "gmail" | "imap" | "web";
+/** Mail services shown through their own website instead of IMAP. */
+export const WEB_SERVICE_NAMES = {tuta: "Tuta", yahoo: "Yahoo"} as const;
+export type WebService = keyof typeof WEB_SERVICE_NAMES;
+export const isWebService = (v: unknown): v is WebService => typeof v === "string" && Object.hasOwn(WEB_SERVICE_NAMES, v);
 
 export interface Address {
     name: string;
@@ -36,8 +40,8 @@ export interface AccountInfo {
     name: string;
     /** Optional colour dot, "#rrggbb" or "". */
     color: string;
-    /** Web accounts: which service (currently only "tuta"). */
-    service?: "tuta";
+    /** Web accounts: which service. */
+    service?: WebService;
     /** Signature appended to new messages (plain text). */
     signature: string;
     /** Whether the account can currently be used (credentials present and accepted). */

@@ -15,7 +15,7 @@
 import crypto from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 
-import type {ParsedMessage} from "./mime.js";
+import {imageType, type ParsedMessage} from "./mime.js";
 import type {Fetcher} from "./providers/types.js";
 
 export const MAIL_CSP = [
@@ -33,7 +33,7 @@ export const MAIL_CSP = [
 ].join("; ");
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const MAX_REMOTE_IMAGES = 60;
+const MAX_REMOTE_IMAGES = 120;
 
 const ALLOWED_TAGS = [
     ...sanitizeHtml.defaults.allowedTags,
@@ -48,11 +48,32 @@ export interface CleanResult {
     remote: string[];
 }
 
+const REMOTE = /^\s*(https?:)?\/\//i;
+
 /** Clean an e-mail's HTML. Remote images are listed (for optional loading) and removed. Exported for tests. */
 export const cleanHtml = (input: string, allowRemote: boolean): CleanResult => {
     const remote: string[] = [];
     let blocked = 0;
-    const html = sanitizeHtml(input, {
+    /** Register a linked picture. Old "http:" links are tried over https; nothing is fetched unencrypted. */
+    const add = (src: string): number | null => {
+        const url = src.replace(/^(http:)?\/\//i, "https://");
+        const known = remote.indexOf(url);
+        if (known >= 0) return known;
+        if (!allowRemote || remote.length >= MAX_REMOTE_IMAGES) {
+            blocked++;
+            return null;
+        }
+        return remote.push(url) - 1;
+    };
+    /** Background pictures: url(…) becomes a placeholder that inlineRemoteImages fills in. */
+    const css = (text: string): string =>
+        text.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"']*))\s*\)/gi, (whole, a?: string, b?: string, c?: string) => {
+            const src = (a ?? b ?? c ?? "").trim();
+            if (/^data:image\//i.test(src)) return whole;
+            const n = REMOTE.test(src) ? add(src) : null;
+            return n === null ? "none" : `url(cs-remote:${n})`;
+        });
+    const cleaned = sanitizeHtml(input, {
         allowedTags: ALLOWED_TAGS,
         allowVulnerableTags: true, // <style> is needed for e-mail layout; the page's CSP blocks all loading
         allowedAttributes: {
@@ -83,11 +104,10 @@ export const cleanHtml = (input: string, allowRemote: boolean): CleanResult => {
             img: (tagName, attribs) => {
                 const out: Record<string, string> = {...attribs};
                 const src = (out["src"] ?? "").trim();
-                if (/^https?:/i.test(src)) {
-                    if (allowRemote && remote.length < MAX_REMOTE_IMAGES) {
-                        out["data-remote"] = String(remote.length);
-                        remote.push(src);
-                    } else blocked++;
+                delete out["data-remote"];
+                if (REMOTE.test(src)) {
+                    const n = add(src);
+                    if (n !== null) out["data-remote"] = String(n);
                     delete out["src"];
                 } else if (src && !/^data:image\/(png|jpe?g|gif|webp|bmp);base64,/i.test(src)) {
                     delete out["src"];
@@ -97,14 +117,17 @@ export const cleanHtml = (input: string, allowRemote: boolean): CleanResult => {
             },
             "*": (tagName, attribs) => {
                 const out: Record<string, string> = {...attribs};
+                if (out["style"]) out["style"] = css(out["style"]);
                 if (out["background"]) {
+                    const n = REMOTE.test(out["background"]) ? add(out["background"].trim()) : null;
+                    if (n !== null) out["style"] = `background-image:url(cs-remote:${n});${out["style"] ?? ""}`;
                     delete out["background"];
-                    blocked++;
                 }
                 return {tagName, attribs: out};
             },
         },
     });
+    const html = cleaned.replace(/(<style[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open: string, text: string, close: string) => open + css(text.replace(/@font-face\s*\{[^}]*\}|@import[^;]*;?/gi, "")) + close);
     return {html, blocked, remote};
 };
 
@@ -117,20 +140,19 @@ export const inlineRemoteImages = async (html: string, remote: string[], fetcher
                 const timer = setTimeout(() => ctl.abort(), 12_000);
                 const res = await fetcher(url, {signal: ctl.signal, credentials: "omit", referrerPolicy: "no-referrer", headers: {accept: "image/*"}} as RequestInit);
                 clearTimeout(timer);
-                const type = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-                if (!res.ok || !/^image\/(png|jpeg|gif|webp|bmp|x-icon|vnd\.microsoft\.icon)$/.test(type)) return null;
+                if (!res.ok) return null;
                 const buf = Buffer.from(await res.arrayBuffer());
-                if (buf.length > MAX_IMAGE_BYTES) return null;
+                const type = imageType(buf);
+                if (!type || buf.length > MAX_IMAGE_BYTES) return null;
                 return `data:${type};base64,${buf.toString("base64")}`;
             } catch {
                 return null;
             }
         }),
     );
-    return html.replace(/data-remote="(\d+)"/g, (_m, i: string) => {
-        const data = results[Number(i)];
-        return data ? `src="${data}"` : "";
-    });
+    return html
+        .replace(/data-remote="(\d+)"/g, (_m, i: string) => (results[Number(i)] ? `src="${results[Number(i)]}"` : ""))
+        .replace(/url\(cs-remote:(\d+)\)/g, (_m, i: string) => (results[Number(i)] ? `url(${results[Number(i)]})` : "none"));
 };
 
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

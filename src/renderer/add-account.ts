@@ -1,7 +1,7 @@
 /** The "Add account" panel: choose Gmail or Other mail, then follow the steps on screen. */
 
 import type {AddImapRequest, GoogleClientInfo, ImapPreset, ImapSettings} from "../shared/ipc.js";
-import {isEmail, type AccountInfo} from "../shared/mail.js";
+import {isEmail, WEB_SERVICE_NAMES, type AccountInfo, type WebService} from "../shared/mail.js";
 import {action, errorText, h, icon, iconButton, invoke, modal} from "./dom.js";
 import type {IconName} from "./icons.js";
 
@@ -48,7 +48,10 @@ export class AddAccountPanel {
     /** Bumped on every screen change, so a slow answer cannot write into a later screen. */
     private screen = 0;
 
-    constructor(private readonly onAdded: () => void | Promise<void>) {}
+    constructor(
+        private readonly onAdded: () => void | Promise<void>,
+        private readonly onWebsite: (accountId: string) => void,
+    ) {}
 
     async open(): Promise<void> {
         if (this.overlay) return;
@@ -249,29 +252,35 @@ export class AddAccountPanel {
                 {class: "choices tiles"},
                 ...shown.map((p) => tile(p.name, () => this.imap(p))),
                 tile("Another provider", () => this.imap(null), "Your own domain, work, school or any other address"),
-                tile("Tuta", () => this.tuta(), "Opens Tuta's website inside the app"),
+                tile("Tuta", () => this.website("tuta"), "Opens Tuta's website inside the app"),
+                tile("Yahoo website", () => this.website("yahoo"), "If Yahoo gives you no app password"),
             ),
         });
     }
 
-    private tuta(): void {
-        const label = textInput({value: "Tuta"});
+    /** A provider's own website inside the app, for services that do not let other mail apps in. */
+    private website(service: WebService): void {
+        const name = WEB_SERVICE_NAMES[service];
+        const label = textInput({value: name});
+        const why =
+            service === "tuta"
+                ? "Tuta encrypts mail in its own way and does not let other mail apps connect. Central Station shows Tuta's own website instead, so your Tuta mail looks different from your other accounts."
+                : "For when Yahoo gives you no app password. Central Station shows Yahoo's own website, so your Yahoo mail looks different from your other accounts and is not in the app's message list.";
+        const signIn =
+            service === "tuta"
+                ? "Press Open Tuta and sign in on Tuta's page with your normal Tuta password."
+                : "Press Open Yahoo and sign in on Yahoo's page with your normal Yahoo password. Its Sign in with Google button does not work here.";
         this.show({
-            title: "Add Tuta",
+            title: service === "tuta" ? "Add Tuta" : "Add Yahoo website",
             back: () => this.other(),
-            body: h(
-                "div",
-                null,
-                h("p", null, "Tuta encrypts mail in its own way and does not let other mail apps connect. Central Station shows Tuta's own website instead, so your Tuta mail looks different from your other accounts."),
-                stepList(["Choose a name for the accounts column."], ["Press Open Tuta and sign in on Tuta's page with your normal Tuta password."]),
-                field("Name in the accounts column", label),
-            ),
+            body: h("div", null, h("p", null, why), stepList(["Choose a name for the accounts column."], [signIn]), field("Name in the accounts column", label)),
             submit: {
-                label: "Open Tuta",
+                label: `Open ${name}`,
                 run: async () => {
-                    await invoke<AccountInfo>("accounts:add-web", label.value.trim() || "Tuta");
+                    const added = await invoke<AccountInfo>("accounts:add-web", service, label.value.trim());
                     await this.added();
                     await action("close-settings");
+                    this.onWebsite(added.id);
                 },
             },
         });
@@ -304,7 +313,17 @@ export class AddAccountPanel {
                       ["Find out whether your provider wants an app password for mail apps. It usually does if you sign in with a second step."],
                       ["Enter your address and that password, or your normal one. The servers are guessed from your address; if connecting fails, compare them with your provider's help page under Server settings."],
                   ];
-            guide.replaceChildren(stepList(...steps), p?.helpUrl ? h("p", null, linkButton(`${p.name} help page`, p.helpUrl)) : "");
+            const noPassword =
+                p?.id === "yahoo"
+                    ? h(
+                          "details",
+                          {class: "more"},
+                          h("summary", null, "No Create app password button?"),
+                          h("p", null, "Yahoo does not offer app passwords to every account. Look in the browser you normally use for Yahoo, not in a private window. If the button is still missing, use Yahoo's website inside Central Station instead."),
+                          h("button", {class: "btn", type: "button", on: {click: () => this.website("yahoo")}}, icon("globe"), "Use Yahoo's website"),
+                      )
+                    : "";
+            guide.replaceChildren(stepList(...steps), noPassword, p?.helpUrl ? h("p", null, linkButton(`${p.name} help page`, p.helpUrl)) : "");
             if (serversTouched) return;
             const domain = email.value.trim().toLowerCase().split("@")[1] ?? "";
             const s: ImapPreset["settings"] = p?.settings ?? {imapHost: domain && `imap.${domain}`, imapPort: 993, imapSecurity: "tls", smtpHost: domain && `smtp.${domain}`, smtpPort: 465, smtpSecurity: "tls", saveSent: true};

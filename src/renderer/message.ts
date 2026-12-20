@@ -66,8 +66,8 @@ const render = (d: MessageDetail): void => {
                   "div",
                   {class: "images-banner", style: {"margin-top": "0"}},
                   icon("image"),
-                  h("span", null, `${d.blockedImages} remote image${d.blockedImages === 1 ? " was" : "s were"} blocked to protect your privacy.`),
-                  h("button", {class: "btn", on: {click: () => void load(true)}}, "Show images"),
+                  h("span", null, `${d.blockedImages} linked picture${d.blockedImages === 1 ? "" : "s"} blocked for your privacy.`),
+                  h("button", {class: "btn", on: {click: () => void load(true)}}, "Show pictures"),
                   sender ? h("button", {class: "btn ghost", on: {click: () => void invoke("mail:trust-sender", sender.address).then(() => load(true))}}, "Always for this sender") : null,
               )
             : null;

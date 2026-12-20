@@ -7,7 +7,7 @@
 import {EventEmitter} from "node:events";
 
 import type {AddImapRequest, ImapSettings} from "../shared/ipc.js";
-import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary, OTHER_SECTIONS, type SectionDots, type SectionId} from "../shared/mail.js";
+import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary, OTHER_SECTIONS, type SectionDots, type SectionId, WEB_SERVICE_NAMES, type WebService} from "../shared/mail.js";
 import {AccountStore, newAccountId, sanitizeImapSettings, type AccountRecord, isGmailAccount} from "./accounts.js";
 import {HeaderCache, MessageCache} from "./cache.js";
 import {createLogger} from "./logger.js";
@@ -289,8 +289,8 @@ export class MailService extends EventEmitter {
         return this.infos().find((i) => i.id === rec.id)!;
     }
 
-    addWeb(label: string): AccountInfo {
-        const rec = this.deps.accounts.add({id: newAccountId(), kind: "web", email: label.trim() || "Tuta", name: "", color: "", signature: "", service: "tuta"});
+    addWeb(service: WebService, label: string): AccountInfo {
+        const rec = this.deps.accounts.add({id: newAccountId(), kind: "web", email: label.trim() || WEB_SERVICE_NAMES[service], name: "", color: "", signature: "", service});
         this.emit("accounts");
         return this.infos().find((i) => i.id === rec.id)!;
     }

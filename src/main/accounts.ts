@@ -9,7 +9,7 @@ import path from "node:path";
 import {EventEmitter} from "node:events";
 
 import type {ImapSettings} from "../shared/ipc.js";
-import {isEmail, type AccountKind} from "../shared/mail.js";
+import {isEmail, isWebService, type AccountKind, type WebService} from "../shared/mail.js";
 import {createLogger} from "./logger.js";
 import {isGoogleHost} from "./providers/presets.js";
 
@@ -25,7 +25,7 @@ export interface AccountRecord {
     /** imap only */
     imap?: ImapSettings;
     /** web only */
-    service?: "tuta";
+    service?: WebService;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -68,7 +68,7 @@ const sanitizeRecord = (v: unknown): AccountRecord | null => {
         if (!imap) return null;
         rec.imap = imap;
     }
-    if (kind === "web") rec.service = "tuta";
+    if (kind === "web") rec.service = isWebService(v["service"]) ? v["service"] : "tuta";
     return rec;
 };
 

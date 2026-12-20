@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import type {WebService} from "../shared/mail.js";
+
 export const APP_NAME = "Central Station";
 /** Windows AppUserModelID / Linux desktop identity. Must match electron-builder `appId`. */
 export const APP_ID = "app.centralstation.mail";
@@ -23,10 +25,14 @@ export const MAIL_ORIGIN = `${UI_SCHEME}://mail`;
 
 export const TITLE_BAR_HEIGHT = 40;
 
-/** Tuta's web app. */
-export const TUTA_URL = "https://app.tuta.com/";
-export const TUTA_DOMAINS = ["tuta.com", "tutanota.com", "tutanota.de", "tuta.io", "keemail.me", "tutamail.com"];
-export const isTutaHost = (host: string): boolean => TUTA_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`));
+/** Mail websites shown inside the app: where each starts and the only domains it may use. */
+export const WEB_SERVICES: Record<WebService, {url: string; domains: string[]}> = {
+    tuta: {url: "https://app.tuta.com/", domains: ["tuta.com", "tutanota.com", "tutanota.de", "tuta.io", "keemail.me", "tutamail.com"]},
+    // yimg.com and oath.com serve Yahoo's own scripts, styles and consent page.
+    yahoo: {url: "https://mail.yahoo.com/", domains: ["yahoo.com", "yahoo.net", "yimg.com", "yahooapis.com", "oath.com"]},
+};
+export const isServiceHost = (service: WebService, host: string): boolean => WEB_SERVICES[service].domains.some((d) => host === d || host.endsWith(`.${d}`));
+export const serviceOfHost = (host: string): WebService | null => (Object.keys(WEB_SERVICES) as WebService[]).find((s) => isServiceHost(s, host)) ?? null;
 
 /** Google Cloud console pages linked from the setup guide. */
 export const GOOGLE_CONSOLE_URL = "https://console.cloud.google.com/apis/credentials";

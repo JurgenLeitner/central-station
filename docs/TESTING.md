@@ -37,6 +37,11 @@ These need real accounts, so only the owner can do them, on their own computer. 
 - [ ] After a restart, the unread count shows without clicking the account.
 - [ ] Notifications appear, and stop when turned off in Settings > Notifications.
 
+**Yahoo website**
+- [ ] Sign in (also with a code or robot check), restart: still signed in.
+- [ ] Read, write, send, open and download an attachment.
+- [ ] The unread count matches; a link in a message opens the browser.
+
 **Windows**
 - [ ] The installer asks for the folder; installing on another drive works; desktop and Start menu shortcuts.
 - [ ] Tray icon, unread badge, start at login, close to tray.

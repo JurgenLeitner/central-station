@@ -11,16 +11,17 @@ Electron 45 + TypeScript (compiled with `tsc`, no bundler).
 - Gmail normally uses the IMAP provider with an app password (`isGmailAccount` in `accounts.ts` groups it with the Gmail API accounts). Gmail only archives a message that is deleted outside Trash, so on servers with `X-GM-EXT-1` the provider moves it to Trash first and deletes it there. The Gmail API provider is used only for accounts added with the user's own OAuth client.
 - `oauth.ts`: loopback + PKCE sign-in, token refresh, revoke.
 - `mime.ts`: parse (mailparser) and build (Nodemailer's MailComposer) RFC 822 messages. Both providers fetch the full raw message so parsing is identical.
+- `context-menu.ts`: right-click menu for text, links and pictures; spell checker languages.
 - `render.ts`: sanitise bodies, inline allowed remote images, serve pages from memory.
 - `cache.ts`: encrypted header cache on disk; in-memory message cache.
 - `vault.ts`: secrets encrypted with `safeStorage`.
-- `webaccounts.ts`: Tuta in a `WebContentsView` placed over the main area, loaded at start; unread count from the page title.
+- `webaccounts.ts`: Tuta or Yahoo's website in a `WebContentsView` placed over the main area, loaded at start; unread count from the page title.
 - Bcc: SMTP gets the recipients separately, so the header is left out. The Gmail API reads them from the headers, so it is kept there and Gmail removes it on delivery.
 - `attachments.ts`, `window.ts`, `desktop.ts`, `integration.ts`, `updater.ts`, `storage.ts`, `security.ts`, `network.ts`: from Calyx, adapted.
 
 ## Renderer (`src/renderer`)
 
-- `index.html` + `shell.ts`: accounts column, message list, preview, Tuta host, toasts, badge.
+- `index.html` + `shell.ts`: accounts column, message list, preview, website host, toasts, badge.
 - `settings.ts`: settings panel and the add-account flows.
 - `message.html/ts`: a message in its own window. `compose.html/ts`: compose window.
 - `viewer/`, `render/`: the attachment preview, in its own window or over the preview column (PDF.js, docx-preview, SheetJS, own PowerPoint renderer).

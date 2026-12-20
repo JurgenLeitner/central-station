@@ -510,7 +510,10 @@ body.selectable, .selectable { user-select: text; }
 .msg .m-from { font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg .m-date { font-size: var(--fs-xs); color: var(--c-text-hint); white-space: nowrap; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 4px; }
 .msg .m-date svg { width: 12px; height: 12px; }
-.msg .m-subject { grid-column: 1 / -1; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .m-subject { grid-column: 1; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg .m-del { grid-column: 2; grid-row: 2; justify-self: end; width: 22px; height: 20px; margin: 0 -4px 0 0; color: var(--c-text-hint); }
+.msg .m-del svg { width: 14px; height: 14px; }
+.msg .m-del:hover { color: var(--c-danger); }
 .msg .m-snippet { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--c-text-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root[data-density="compact"] .msg .m-snippet { display: none; }
 .msg.unread .m-from, .msg.unread .m-subject { font-weight: 680; color: var(--c-text); }

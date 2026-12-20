@@ -1,14 +1,15 @@
 /**
- * Embedded web accounts (Tuta). Tuta offers no IMAP/SMTP, so its own official
- * web app is shown in the main window, Calyx-style: unmodified, sandboxed, no
- * preload, each account in its own persistent partition. Tuta's login, 2FA,
- * encryption and folders all run unchanged.
+ * Embedded web accounts. Tuta offers no IMAP/SMTP and Yahoo does not give every
+ * account an app password, so their own websites are shown in the main window,
+ * Calyx-style: unmodified, sandboxed, no preload, each account in its own
+ * persistent partition. Sign-in, 2FA and folders are the service's own.
  */
 
 import {WebContentsView, session, type BrowserWindow, type DownloadItem, type WebContents} from "electron";
 
 import type {WebViewBounds} from "../shared/ipc.js";
-import {TUTA_URL, WEB_PARTITION_PREFIX} from "./constants.js";
+import type {WebService} from "../shared/mail.js";
+import {WEB_PARTITION_PREFIX, WEB_SERVICES} from "./constants.js";
 import {createLogger} from "./logger.js";
 import {applyWebPermissions, devToolsAllowed} from "./security.js";
 import {installWebPolicy} from "./network.js";
@@ -18,8 +19,9 @@ const WORLD = 1004;
 
 export interface WebDeps {
     window: () => BrowserWindow | null;
+    service: (accountId: string) => WebService;
     notificationsEnabled: () => boolean;
-    spellcheck: () => boolean;
+    applySpelling: (s: Electron.Session) => void;
     onUnread: (accountId: string, unread: number) => void;
     /** Show downloaded bytes in the attachment viewer. */
     openInViewer: (name: string, mime: string, data: Buffer) => void;
@@ -27,9 +29,9 @@ export interface WebDeps {
     background: () => string;
 }
 
-/** "(3) Tuta Mail" → 3. Exported for tests. */
-export const unreadFromTitle = (title: string): number => {
-    const m = /^\((\d{1,6})\)/.exec(title.trim());
+/** Tuta: "(3) Tuta Mail" → 3. Yahoo: "(3 unread) - you@yahoo.com - Yahoo Mail" → 3. Exported for tests. */
+export const unreadFromTitle = (service: WebService, title: string): number => {
+    const m = (service === "yahoo" ? /^\((\d{1,6})(?:\s[^)\d]*)?\)\s*-.*\bYahoo\b/i : /^\((\d{1,6})\)/).exec(title.trim());
     return m ? Number(m[1]) : 0;
 };
 
@@ -58,10 +60,11 @@ export class WebAccounts {
         const existing = this.views.get(accountId);
         if (existing) return existing;
         const partition = this.partition(accountId);
+        const service = this.deps.service(accountId);
         const s = session.fromPartition(partition);
-        installWebPolicy(s);
+        installWebPolicy(s, service);
         applyWebPermissions(s, this.deps.notificationsEnabled);
-        s.setSpellCheckerEnabled(this.deps.spellcheck());
+        this.deps.applySpelling(s);
         s.on("will-download", (event, item, wc) => this.onDownload(event, item, wc));
         const v = new WebContentsView({
             webPreferences: {
@@ -72,7 +75,7 @@ export class WebAccounts {
                 nodeIntegrationInSubFrames: false,
                 webSecurity: true,
                 allowRunningInsecureContent: false,
-                spellcheck: this.deps.spellcheck(),
+                spellcheck: true, // switched by the session
                 devTools: devToolsAllowed(),
                 navigateOnDragDrop: false,
                 safeDialogs: true,
@@ -83,13 +86,13 @@ export class WebAccounts {
         v.setBackgroundColor(this.deps.background());
         v.webContents.on("page-title-updated", (e, title) => {
             e.preventDefault();
-            this.deps.onUnread(accountId, unreadFromTitle(title));
+            this.deps.onUnread(accountId, unreadFromTitle(service, title));
         });
         v.webContents.on("render-process-gone", (_e, d) => {
             log.warn("web account renderer gone", d.reason);
             if (!v.webContents.isDestroyed()) v.webContents.reload();
         });
-        void v.webContents.loadURL(TUTA_URL);
+        void v.webContents.loadURL(WEB_SERVICES[service].url);
         this.views.set(accountId, v);
         return v;
     }
@@ -100,7 +103,7 @@ export class WebAccounts {
             this.deps.classicDownload(item);
             return;
         }
-        // Tuta decrypted the file in the page: keep it in memory and show it in the viewer.
+        // The page made the file itself (Tuta decrypts there): keep it in memory and show it in the viewer.
         event.preventDefault();
         const name = item.getFilename();
         const mime = item.getMimeType();
@@ -159,7 +162,12 @@ export class WebAccounts {
     }
 
     reload(accountId: string): void {
-        this.views.get(accountId)?.webContents.reload();
+        const wc = this.views.get(accountId)?.webContents;
+        if (!wc) return;
+        // Yahoo's pages link to its news and finance sites: Reload always leads back to the mail.
+        const start = WEB_SERVICES[this.deps.service(accountId)].url;
+        if (URL.canParse(wc.getURL()) && new URL(wc.getURL()).origin === new URL(start).origin) wc.reload();
+        else void wc.loadURL(start);
     }
 
     setBackground(color: string): void {

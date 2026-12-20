@@ -7,11 +7,12 @@ import path from "node:path";
 import {app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent} from "electron";
 
 import {APP_ACTIONS, STORAGE_CLEAR_KINDS, type AddImapRequest, type AppAction, type AppInfo, type ShellTheme, type StorageClearKind, type WebViewBounds} from "../shared/ipc.js";
-import {displayName, SECTIONS, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
+import {displayName, isWebService, SECTIONS, WEB_SERVICE_NAMES, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
 import {httpCacheBudgetMB, type Prefs} from "../shared/prefs.js";
 import {resolveActiveTheme, shellVariables} from "../shared/theme-vars.js";
 import {AccountStore} from "./accounts.js";
 import {AttachmentService} from "./attachments.js";
+import {applySpelling, installTextMenus} from "./context-menu.js";
 import {HeaderCache} from "./cache.js";
 import {draftData, mailtoData, newMessage, replyData} from "./compose-data.js";
 import {APP_ID, APP_NAME, GOOGLE_CONSOLE_URL, RESOURCES_ROOT, UI_ORIGIN} from "./constants.js";
@@ -70,7 +71,7 @@ app.enableSandbox();
 registerPrivilegedSchemes();
 if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 Menu.setApplicationMenu(null);
-// Spell checking is opt-in per session (on Linux Chromium downloads dictionaries from Google).
+// Spell checking is opt-in per session (the engine downloads missing dictionaries from Google).
 app.on("session-created", (s) => s.setSpellCheckerEnabled(false));
 
 // mailto: links can start Central Station (when it is registered as the mail handler).
@@ -169,10 +170,18 @@ async function bootstrap(): Promise<void> {
     registerUiProtocol(appSession, ["app", "mail"], (id) => mail.pages.get(id));
     lockDownAppSession(appSession);
     denyAllPermissions(appSession);
-    appSession.setSpellCheckerEnabled(prefsStore.get().privacy.spellcheck);
+    applySpelling(appSession, prefsStore.get().privacy);
 
     installWebContentsGuards({
         externalLink: (url) => {
+            if (/^mailto:/i.test(url)) openCompose("new", null, null, null, url);
+            else openExternalSafely(url);
+        },
+    });
+    installTextMenus({
+        privacy: () => prefsStore.get().privacy,
+        setPrivacy: (patch) => void prefsStore.update({privacy: patch}),
+        openLink: (url) => {
             if (/^mailto:/i.test(url)) openCompose("new", null, null, null, url);
             else openExternalSafely(url);
         },
@@ -203,8 +212,9 @@ async function bootstrap(): Promise<void> {
 
     web = new WebAccounts({
         window: () => mainWindow?.win ?? null,
+        service: (id) => accounts.get(id)?.service ?? "tuta",
         notificationsEnabled: () => prefsStore.get().notifications.enabled,
-        spellcheck: () => prefsStore.get().privacy.spellcheck,
+        applySpelling: (s) => applySpelling(s, prefsStore.get().privacy),
         onUnread: (id, n) => {
             if (webUnread.get(id) === n) return;
             webUnread.set(id, n);
@@ -298,7 +308,7 @@ async function bootstrap(): Promise<void> {
         }
         if (next.tray.enabled !== prev.tray.enabled) tray.sync(next.tray.enabled);
         if (next.startup.launchAtLogin !== prev.startup.launchAtLogin) applyLaunchAtLogin(next.startup.launchAtLogin);
-        if (next.privacy.spellcheck !== prev.privacy.spellcheck) appSession.setSpellCheckerEnabled(next.privacy.spellcheck);
+        if (JSON.stringify(next.privacy) !== JSON.stringify(prev.privacy)) for (const s of [appSession, ...web.sessions()]) applySpelling(s, next.privacy);
         if (next.sync.intervalMinutes !== prev.sync.intervalMinutes) mail.reschedule();
         if (next.notifications.unreadBadge !== prev.notifications.unreadBadge && mainWindow) applyUnreadBadge(mainWindow.win, 0, null);
         if (next.storage.allowanceMB !== prev.storage.allowanceMB || next.storage.headerCacheMB !== prev.storage.headerCacheMB) {
@@ -466,7 +476,7 @@ async function handleAction(action: AppAction): Promise<void> {
                 cancelId: 0,
                 title: "Reset application data",
                 message: "Remove all Central Station data from this computer?",
-                detail: "This removes every account, saved sign-in, the Google client details, the header cache, Tuta sign-ins and your settings. Your mail on the servers is not affected.",
+                detail: "This removes every account, saved sign-in, the Google client details, the header cache, Tuta and Yahoo website sign-ins and your settings. Your mail on the servers is not affected.",
             });
             if (r.response !== 1) break;
             for (const a of accounts.all()) await mail.remove(a.id).catch(() => undefined);
@@ -644,7 +654,14 @@ function registerIpc(): void {
         },
         true,
     );
-    handle("accounts:add-web", (_e, label) => mail.addWeb(typeof label === "string" ? label.slice(0, 120) : "Tuta"), true);
+    handle(
+        "accounts:add-web",
+        (_e, service, label) => {
+            if (!isWebService(service)) throw new Error("unknown service");
+            return mail.addWeb(service, str(label, 120));
+        },
+        true,
+    );
     handle(
         "accounts:update",
         (_e, id, patch) => {
@@ -670,7 +687,7 @@ function registerIpc(): void {
                 cancelId: 0,
                 title: "Remove account",
                 message: `Remove ${acc.email} from Central Station?`,
-                detail: acc.kind === "web" ? "Its sign-in and data on this computer are deleted. Your mail stays with Tuta." : "Its saved sign-in and cached list are deleted from this computer. Your mail stays on the server.",
+                detail: acc.kind === "web" ? `Its sign-in and data on this computer are deleted. Your mail stays with ${WEB_SERVICE_NAMES[acc.service ?? "tuta"]}.` : "Its saved sign-in and cached list are deleted from this computer. Your mail stays on the server.",
             });
             if (r.response !== 1) return false;
             if (acc.kind === "web") await web.remove(accId);

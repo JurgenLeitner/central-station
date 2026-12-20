@@ -1,6 +1,6 @@
 /**
  * IPC contract between the trusted app pages (cstation://app) and the main process.
- * Message bodies (cstation://mail), attachment viewers and Tuta web views have no
+ * Message bodies (cstation://mail), attachment viewers and website accounts have no
  * access to this bridge.
  *
  * Keep in sync with the allow-list in src/preload/shell.ts (sandboxed preloads

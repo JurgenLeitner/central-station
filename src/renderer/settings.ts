@@ -1,8 +1,8 @@
 /** Settings panel (shown in place of the mail columns). */
 
 import type {AppInfo, SettingsSection, ShortcutKind, ShortcutStatus, StorageClearKind, StorageReport} from "../shared/ipc.js";
-import type {AccountInfo} from "../shared/mail.js";
-import {HEADER_CACHE_PRESETS_MB, STORAGE_ALLOWANCE_PRESETS_MB, SYNC_INTERVALS, type Prefs} from "../shared/prefs.js";
+import {WEB_SERVICE_NAMES, type AccountInfo} from "../shared/mail.js";
+import {HEADER_CACHE_PRESETS_MB, SPELL_LANGUAGES, STORAGE_ALLOWANCE_PRESETS_MB, SYNC_INTERVALS, type Prefs} from "../shared/prefs.js";
 import {ACCENT_PRESETS, THEMES, THEME_IDS, type ThemeId} from "../shared/themes.js";
 import {platformKeys} from "../shared/keys.js";
 import {action, errorText, formatBytes, h, icon, invoke, modal} from "./dom.js";
@@ -40,7 +40,9 @@ export class SettingsPanel {
     private readonly adder = new AddAccountPanel(async () => {
         this.onAccountsChanged?.();
         await this.refresh();
-    });
+    }, (id) => this.onWebsiteAdded?.(id));
+    /** Called after a website account (Tuta, Yahoo) was added, to show its sign-in page. */
+    onWebsiteAdded: ((accountId: string) => void) | null = null;
     /** Called after an account was added so the mail view can select it. */
     onAccountsChanged: (() => void) | null = null;
 
@@ -177,7 +179,7 @@ export class SettingsPanel {
         const others = this.accounts.filter((a) => !a.gmail);
         const rowFor = (a: AccountInfo, group: AccountInfo[]): HTMLElement => {
             const i = group.indexOf(a);
-            const kind = a.kind === "gmail" ? "Gmail (Google sign-in)" : a.gmail ? "Gmail" : a.kind === "web" ? "Tuta (web view)" : "IMAP";
+            const kind = a.kind === "gmail" ? "Gmail (Google sign-in)" : a.gmail ? "Gmail" : a.kind === "web" ? `${WEB_SERVICE_NAMES[a.service ?? "tuta"]} (website)` : "IMAP";
             const status = a.status === "needs-login" ? "Needs you to sign in again" : a.status === "error" ? a.statusDetail || "Connection problem" : a.status === "connecting" ? "Connecting…" : "";
             return h(
                 "div",
@@ -386,8 +388,8 @@ export class SettingsPanel {
             this.group(
                 null,
                 this.row(
-                    "Remote images",
-                    "Remote images can tell senders when and where you opened a message. When allowed, Central Station fetches them itself without cookies and puts them into the message.",
+                    "Pictures in messages",
+                    "Pictures sent inside a message always show. Many messages, newsletters above all, only link to their pictures, and loading those can tell the sender when and where you opened the message. When allowed, Central Station fetches them itself without cookies.",
                     this.segmented("images", [["ask", "Ask first"], ["always", "Always show"]], r.remoteImages, (v) => void this.set({reading: {remoteImages: v}})),
                 ),
                 this.row(
@@ -395,13 +397,13 @@ export class SettingsPanel {
                     "When a message in the preview counts as read.",
                     this.segmented("mark-read", [[0, "Straight away"], [1, "After 1 s"], [3, "After 3 s"], [-1, "Never"]], r.markReadAfter, (v) => void this.set({reading: {markReadAfter: v}})),
                 ),
-                this.row("Dates in the message list", "Show the actual date instead of “Yesterday” or the day of the week. Today's messages keep their time.", this.toggle("actual-dates", r.actualDates, (v) => void this.set({reading: {actualDates: v}}))),
+                this.row("Dates in the message list", "Show only the date, without “Yesterday” or the day of the week. Today's messages keep their time.", this.toggle("actual-dates", r.actualDates, (v) => void this.set({reading: {actualDates: v}}))),
             ),
             this.group(
-                "Senders whose images always load",
+                "Senders whose pictures always load",
                 ...(trusted.length
                     ? trusted.map((s) => this.row(s, null, h("button", {class: "btn ghost", on: {click: () => void this.set({reading: {trustedSenders: trusted.filter((x) => x !== s)}})}}, "Remove")))
-                    : [this.row("None yet", "Choose “Always for this sender” above a message with blocked images.", null)]),
+                    : [this.row("None yet", "Choose “Always for this sender” above a message with blocked pictures.", null)]),
             ),
             this.group(
                 "Keyboard",
@@ -557,7 +559,7 @@ export class SettingsPanel {
                 ...values.map((mb) => h("button", {class: "chip", role: "radio", "aria-checked": String(current === mb), "data-key": `${key}:${mb}`, on: {click: () => set(mb)}}, `${mb} MB`)),
             );
         return [
-            ...this.header("Storage", "Central Station keeps no mailbox archive. Messages and attachments are fetched when you open them and held in memory. On disk there are only your settings, encrypted sign-ins, a small encrypted list of recent message headers so folders open instantly, and Tuta's own web data."),
+            ...this.header("Storage", "Central Station keeps no mailbox archive. Messages and attachments are fetched when you open them and held in memory. On disk there are only your settings, encrypted sign-ins, a small encrypted list of recent message headers so folders open instantly, and the websites' own data for Tuta and Yahoo website accounts."),
             h("section", {class: "group"}, h("h3", {class: "group-title"}, "Usage"), container),
             this.group(
                 "Limits",
@@ -572,7 +574,7 @@ export class SettingsPanel {
         const b = r.breakdown;
         const segments: Array<[string, number, string]> = [
             ["Header cache (encrypted)", b.headerCache, "var(--c-accent)"],
-            ["Tuta web data", b.webAccounts, "var(--c-info)"],
+            ["Website accounts", b.webAccounts, "var(--c-info)"],
             ["Engine caches", b.engineCache, "color-mix(in oklab, var(--c-accent) 55%, var(--c-reader))"],
             ["Site data", b.siteData, "var(--c-success)"],
             ["Preview copies", b.previewTemp, "var(--c-warning)"],
@@ -613,7 +615,7 @@ export class SettingsPanel {
                 this.row("Header cache", `Budget ${formatBytes(r.headerCacheBudgetBytes)}. Folders show the server's list again after clearing.`, btn("Clear", "headers")),
                 this.row("Engine caches", "Graphics and code caches of the app engine.", btn("Clear", "cache")),
                 this.row("Preview copies", "Temporary copies made only for “Open in another app”. Also deleted when the viewer closes and at start-up.", btn("Clear", "previews")),
-                this.row("Tuta web data", "Tuta's sign-in and offline data. You will need to sign in to Tuta again.", btn("Clear", "web", "btn danger", "Clear Tuta's data on this computer? You will need to sign in to Tuta again. Your mail stays with Tuta.")),
+                this.row("Website accounts", "Sign-ins and offline data of Tuta and Yahoo website accounts. You will need to sign in to them again.", btn("Clear", "web", "btn danger", "Clear the data of Tuta and Yahoo website accounts on this computer? You will need to sign in to them again. Your mail stays with the provider.")),
                 this.row("Logs", "Small local diagnostic log (no message content, no addresses).", btn("Clear", "logs")),
                 this.row("Reset application data", "Remove all accounts and sign-ins, clear everything and restore defaults.", h("button", {class: "btn danger", on: {click: () => void action("reset-app-data")}}, "Reset…")),
             ),
@@ -629,15 +631,38 @@ export class SettingsPanel {
     // ------------------------------------------------------------------ privacy
 
     private privacy(): Node[] {
-        const linux = this.info.platform === "linux";
         return [
             ...this.header("Privacy & security", "Central Station talks only to your mail providers and, when you ask, to GitHub for updates. It has no analytics, no telemetry, no crash reporting and no AI."),
             this.group(
                 null,
                 this.row(
                     "Spell checking",
-                    linux ? "On Linux, dictionaries are downloaded once from Google's servers (no text is sent). Off by default." : "Uses the operating system's spell checker. Nothing is sent over the network.",
+                    "Underlines mistakes while you write; right-click a word for suggestions. Your text is checked on this computer and never sent anywhere.",
                     this.toggle("spell", this.prefs.privacy.spellcheck, (v) => void this.set({privacy: {spellcheck: v}})),
+                ),
+                this.row(
+                    "Spelling languages",
+                    "All chosen languages are checked together. A dictionary your system does not have is downloaded once from Google's servers.",
+                    h(
+                        "div",
+                        {class: "segmented"},
+                        ...SPELL_LANGUAGES.map((l) => {
+                            const chosen = this.prefs.privacy.spellLanguages;
+                            const on = chosen.includes(l.id);
+                            return h(
+                                "button",
+                                {
+                                    role: "checkbox",
+                                    "aria-checked": String(on),
+                                    "data-key": `spell:${l.id}`,
+                                    title: l.id === "en" ? "Always on" : "",
+                                    disabled: !this.prefs.privacy.spellcheck,
+                                    on: {click: () => l.id !== "en" && void this.set({privacy: {spellLanguages: on ? chosen.filter((x) => x !== l.id) : [...chosen, l.id]}})},
+                                },
+                                l.label,
+                            );
+                        }),
+                    ),
                 ),
             ),
             this.group(
@@ -650,7 +675,7 @@ export class SettingsPanel {
                     h("li", null, "Message bodies are cleaned of scripts, forms and trackers, and shown in a locked-down frame that cannot run code or load anything by itself."),
                     h("li", null, "Remote images are blocked until you allow them, and then fetched without cookies."),
                     h("li", null, "Links open in your default browser. Camera, microphone, location and device access are denied."),
-                    h("li", null, "Tuta runs in its own isolated session that can only reach Tuta's servers."),
+                    h("li", null, "Tuta and Yahoo website accounts each run in their own isolated session, limited to that provider's servers plus pictures in mail (and Google's robot check when Yahoo asks for it)."),
                     h("li", null, "Crash dumps are never uploaded and are deleted at every start."),
                 ),
             ),
@@ -686,7 +711,7 @@ export class SettingsPanel {
         const i = this.info;
         const u = this.prefs.updates;
         return [
-            ...this.header("About Central Station", "One window for all your Gmail, IMAP and Tuta accounts."),
+            ...this.header("About Central Station", "One window for all your Gmail, IMAP, Yahoo and Tuta accounts."),
             this.group(
                 null,
                 h(
@@ -721,7 +746,7 @@ export class SettingsPanel {
                     h("li", null, "Central Station is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 or (at your option) any later version."),
                     h("li", null, "It comes with ABSOLUTELY NO WARRANTY, to the extent permitted by law. See sections 15 and 16 of the licence below."),
                     h("li", null, "Built on Electron, ImapFlow, Nodemailer, mailparser, sanitize-html, pdf.js, SheetJS, docx-preview and the Inter typeface. See NOTICE.md for their licences."),
-                    h("li", null, "Gmail is a trademark of Google LLC. Tuta is a trademark of Tutao GmbH. Central Station is not affiliated with either."),
+                    h("li", null, "Gmail is a trademark of Google LLC. Tuta is a trademark of Tutao GmbH. Yahoo is a trademark of Yahoo. Central Station is not affiliated with any of them."),
                 ),
                 this.licenceText(),
                 this.row("Source code", "The complete source code is on GitHub.", h("button", {class: "btn", on: {click: () => void invoke("app:open-link", REPO_URL)}}, "Open on GitHub")),

@@ -89,6 +89,8 @@ export interface Prefs {
     };
     privacy: {
         spellcheck: boolean;
+        /** Ids from SPELL_LANGUAGES. English is always included. */
+        spellLanguages: string[];
     };
     window: {
         bounds: {x: number; y: number; width: number; height: number} | null;
@@ -102,6 +104,14 @@ export const STORAGE_ALLOWANCE_PRESETS_MB = [50, 100, 250] as const;
 export const HEADER_CACHE_PRESETS_MB = [10, 25, 50] as const;
 export const MIN_ALLOWANCE_MB = 50;
 export const MAX_ALLOWANCE_MB = 4096;
+/** Spell checker languages and the engine's codes for them. */
+export const SPELL_LANGUAGES = [
+    {id: "en", label: "English", codes: ["en-US", "en-GB"]},
+    {id: "ru", label: "Russian", codes: ["ru"]},
+    {id: "fr", label: "French", codes: ["fr"]},
+    {id: "es", label: "Spanish", codes: ["es"]},
+    {id: "de", label: "German", codes: ["de"]},
+];
 export const SYNC_INTERVALS = [1, 2, 5, 15] as const;
 
 export const defaultPrefs = (): Prefs => ({
@@ -162,6 +172,7 @@ export const defaultPrefs = (): Prefs => ({
     },
     privacy: {
         spellcheck: true,
+        spellLanguages: ["en"],
     },
     window: {
         bounds: null,
@@ -282,6 +293,7 @@ export const sanitizePrefs = (input: unknown): Prefs => {
         },
         privacy: {
             spellcheck: bool(p["spellcheck"], d.privacy.spellcheck),
+            spellLanguages: SPELL_LANGUAGES.map((x) => x.id).filter((id) => id === "en" || (Array.isArray(p["spellLanguages"]) && p["spellLanguages"].includes(id))),
         },
         window: {
             bounds: sanitizeBounds(w["bounds"]),
@@ -305,5 +317,5 @@ export const mergePrefs = (current: Prefs, patch: unknown): Prefs => {
     return sanitizePrefs(merge(current, patch));
 };
 
-/** Chromium HTTP cache budget (MB) derived from the allowance. Only Tuta pages use it. */
+/** Chromium HTTP cache budget (MB) derived from the allowance. Only website accounts use it. */
 export const httpCacheBudgetMB = (allowanceMB: number): number => Math.round(Math.min(128, Math.max(8, allowanceMB * 0.25)));

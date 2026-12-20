@@ -1,4 +1,4 @@
-/** Main window: accounts column, message list, preview, Tuta host, settings, toasts, badge. */
+/** Main window: accounts column, message list, preview, website host, settings, toasts, badge. */
 
 import type {ChangedEvent, SelectRequest, ShellState, ShellTheme, ShellToast} from "../shared/ipc.js";
 import {localiseTitles, platformKeys} from "../shared/keys.js";
@@ -60,11 +60,12 @@ setIcon($("btn-reload"), "reload");
 setIcon($("btn-settings"), "settings");
 setIcon($("btn-theme"), "moon");
 
-$("btn-reload").addEventListener("click", () => {
+const reloadCurrent = (): void => {
     const acc = currentAccount();
     if (acc?.kind === "web") void invoke("web:reload", acc.id);
     else void refreshAll();
-});
+};
+$("btn-reload").addEventListener("click", reloadCurrent);
 $("btn-theme").addEventListener("click", () => void action("toggle-theme-mode"));
 $("btn-settings").addEventListener("click", () => void action(state?.settingsOpen ? "close-settings" : "open-settings"));
 $("chip-storage").addEventListener("click", () => {
@@ -144,6 +145,8 @@ const reloadPrefs = async (): Promise<void> => {
     prefs = await invoke<Prefs>("prefs:get");
     applyWidths();
     renderSidebar();
+    renderItems();
+    if (detail && detail.blockedImages > 0 && !detail.imagesShown && prefs.reading.remoteImages === "always") void openDetail(detail.id, true, true);
 };
 
 // ------------------------------------------------------------------ badge (drawn here, applied by main)
@@ -404,7 +407,7 @@ const renderSidebar = (): void => {
         ...gmail.map(accountBlock),
         others.length ? h("div", {class: "side-sep", role: "separator"}, "Other mail") : null,
         ...others.map(accountBlock),
-        accounts.length === 0 ? h("div", {class: "side-empty"}, "No accounts yet. Add a Gmail, IMAP or Tuta account to get started.") : null,
+        accounts.length === 0 ? h("div", {class: "side-empty"}, "No accounts yet. Add a Gmail, IMAP, Yahoo or Tuta account to get started.") : null,
     );
     col.replaceChildren(
         h(
@@ -439,6 +442,7 @@ const selectWeb = async (id: string): Promise<void> => {
     await invoke("web:select", id);
     reportWebBounds();
 };
+settings.onWebsiteAdded = (id) => void selectWeb(id);
 
 const selectFolder = async (accountId: string, folder: FolderId): Promise<void> => {
     if ($("mail").classList.contains("web-mode")) {
@@ -626,7 +630,9 @@ const renderItems = (): void => {
                 title: m.subject,
                 on: {
                     click: (e) => onRowClick(m, e as MouseEvent),
-                    dblclick: () => openInWindow(m),
+                    dblclick: (e) => {
+                        if (!(e.target as Element).closest(".m-del")) openInWindow(m);
+                    },
                     contextmenu: (e) => {
                         e.preventDefault();
                         if (!checked.has(m.id)) {
@@ -641,6 +647,15 @@ const renderItems = (): void => {
             h("div", {class: "m-from"}, senderLabel(m)),
             h("div", {class: "m-date"}, m.hasAttachments ? icon("paperclip") : null, m.starred ? icon("star") : null, listDate(m.date, actual)),
             h("div", {class: "m-subject"}, m.subject || "(no subject)"),
+            iconButton(
+                m.folder === "trash" ? "deleteForever" : "trash",
+                m.folder === "trash" ? "Delete forever" : "Delete",
+                (e) => {
+                    e.stopPropagation();
+                    void remove([m.id]);
+                },
+                "m-del",
+            ),
             m.snippet ? h("div", {class: "m-snippet"}, m.snippet) : null,
         );
         return row;
@@ -937,14 +952,14 @@ const renderDetail = (d: MessageDetail): void => {
                   "div",
                   {class: "images-banner"},
                   icon("image"),
-                  h("span", null, `${d.blockedImages} remote image${d.blockedImages === 1 ? " was" : "s were"} blocked to protect your privacy.`),
-                  h("button", {class: "btn", on: {click: () => void openDetail(d.id, true, true)}}, "Show images"),
+                  h("span", null, `${d.blockedImages} linked picture${d.blockedImages === 1 ? "" : "s"} blocked for your privacy.`),
+                  h("button", {class: "btn", on: {click: () => void openDetail(d.id, true, true)}}, "Show pictures"),
                   sender
                       ? h(
                             "button",
                             {
                                 class: "btn ghost",
-                                title: `Always show images from ${sender.address}`,
+                                title: `Always show pictures from ${sender.address}`,
                                 on: {
                                     click: () =>
                                         void invoke("mail:trust-sender", sender.address).then(async () => {
@@ -956,6 +971,7 @@ const renderDetail = (d: MessageDetail): void => {
                             "Always for this sender",
                         )
                       : null,
+                  iconButton("settings", "Picture settings", () => void action("open-settings").then(() => settings.showSection("reading"))),
               )
             : null;
     const atts = d.attachments.filter((a) => !a.inline || !/^image\//.test(a.mime));
@@ -1034,7 +1050,7 @@ const openAttachment = async (d: MessageDetail, index: number, ownWindow = false
     }
 };
 
-// ------------------------------------------------------------------ web host (Tuta)
+// ------------------------------------------------------------------ web host (Tuta, Yahoo)
 
 let boundsFrame = 0;
 const reportWebBounds = (): void => {
@@ -1120,7 +1136,7 @@ b.on("mail:select", (p) => {
 document.addEventListener("keydown", (e) => {
     if (e.key === "F5") {
         e.preventDefault();
-        void refreshAll();
+        reloadCurrent();
     }
 });
 

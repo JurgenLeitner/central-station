@@ -8,6 +8,7 @@ Press **Add account** at the bottom of the accounts column or in Settings > Acco
 - **Gmail, Advanced (Google sign-in)**: sign in on Google's page through your own Google Cloud project instead.
 - **Other mail**: pick your provider and follow its steps; the servers are filled in. For any other address choose **Another provider**; the servers are guessed and can be changed under **Server settings**. **Test connection** checks both servers.
 - **Tuta** (under Other mail): opens Tuta's own website inside the app, because Tuta does not let other mail apps connect. Its unread count shows in the column.
+- **Yahoo website** (under Other mail): Yahoo does not offer app passwords to every account. If your Account Security page has no **Create app password** button, this opens Yahoo's own website inside the app and you sign in there with your normal Yahoo password (the Sign in with Google button does not work there). Yahoo's page looks and behaves like in a browser, so the app's message list, sections and picture settings do not apply to it. Reload leads back to the mail if you end up on another Yahoo page. If you can get an app password, **Yahoo Mail** is the better choice.
 
 Outlook.com, Hotmail and Microsoft 365 cannot be added: Microsoft does not let mail apps sign in with a password.
 
@@ -15,7 +16,11 @@ Gmail accounts are listed first, other mail below the line. Drag an account to m
 
 ## Reading
 
-Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Remote images are blocked until you press **Show images** or **Always for this sender**.
+Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Every row has a small bin to delete that message. Dates show the day as well, such as "Yesterday 19 Dec"; Settings > Reading can shorten them to the date only.
+
+**Pictures.** Pictures sent inside a message always show. Pictures that a message only links to, as most newsletters do, are blocked until you press **Show pictures** or **Always for this sender**, because loading them can tell the sender that you opened the message. To always load them, choose Settings > Reading > Pictures in messages > **Always show**.
+
+**Right-click** selected text to copy it, a link to open or copy it, or a picture to copy it.
 
 Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F forward, U read/unread, Delete moves to Trash (Shift+Delete deletes for good), Ctrl+A selects all, Ctrl/Shift-click selects several. F5 checks for new mail, Ctrl+N writes a message.
 
@@ -30,6 +35,8 @@ Click an attachment name to preview it in its own window, or the download arrow 
 ## Writing
 
 **Write** opens a new message from the selected account. Change the sender with **From**. **Cc** and **Bcc** show extra fields. Use the toolbar for bold, italics, lists, quotes and links, or switch to **Plain text**. Attach with the paperclip or by dropping files on the window. Ctrl+Enter sends, Ctrl+S saves a draft (drafts are also saved automatically). Closing a changed message asks whether to keep it as a draft. Signatures are set per account (Settings > Accounts > Edit).
+
+Spelling mistakes are underlined; right-click a word for suggestions or to add it to the dictionary. English is always checked. Add Russian, French, Spanish or German in the right-click menu under **Spelling**, or in Settings > Privacy & security. A dictionary your system does not have is downloaded once from Google's servers; your text never leaves the computer.
 
 ## Trash
 

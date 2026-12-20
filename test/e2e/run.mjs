@@ -184,7 +184,7 @@ try {
         await m.locator(".choice", {hasText: "Other mail"}).click();
         const tiles = await m.locator(".choice strong").allInnerTexts();
         assert.equal(new Set(tiles).size, tiles.length, "every provider once");
-        for (const name of ["Yahoo Mail", "iCloud Mail", "GMX", "Tuta", "Another provider"]) assert.ok(tiles.includes(name), name);
+        for (const name of ["Yahoo Mail", "iCloud Mail", "GMX", "Tuta", "Yahoo website", "Another provider"]) assert.ok(tiles.includes(name), name);
         await shell.screenshot({path: path.join(out, "add-other.png")});
 
         await m.locator(".choice", {hasText: "GMX"}).click();
@@ -194,9 +194,13 @@ try {
         await m.locator('input[type="email"]').blur();
         assert.equal(await host.inputValue(), "imap.gmx.net", "the address picks the right servers");
         await m.locator('[aria-label="Back"]').click();
-        await m.locator(".choice", {hasText: "Yahoo"}).click();
+        await m.locator(".choice", {hasText: "Yahoo Mail"}).click();
         await m.locator(".btn", {hasText: "Open Account Security"}).waitFor();
+        await m.locator("summary", {hasText: "No Create app password button?"}).click();
         await shell.screenshot({path: path.join(out, "add-yahoo.png")});
+        await m.locator(".btn", {hasText: "Use Yahoo's website"}).click();
+        await m.locator(".btn.primary", {hasText: "Open Yahoo"}).waitFor();
+        await shell.screenshot({path: path.join(out, "add-yahoo-website.png")});
         await m.locator('[aria-label="Back"]').click();
         await m.locator(".choice", {hasText: "Tuta"}).last().click();
         await m.locator(".btn.primary", {hasText: "Open Tuta"}).waitFor();
@@ -246,7 +250,7 @@ try {
     await check("preview shows a cleaned body with blocked images and the attachment", async () => {
         await shell.locator(".msg", {hasText: "Quarterly report"}).click();
         await shell.waitForSelector(".reader-subject:has-text('Quarterly report')");
-        assert.match(await shell.locator(".images-banner").innerText(), /1 remote image was blocked/);
+        assert.match(await shell.locator(".images-banner").innerText(), /1 linked picture blocked/);
         assert.match(await shell.locator(".att").innerText(), /numbers\.csv/);
         const frame = shell.frameLocator(".body-frame");
         await frame.locator("b", {hasText: "attached"}).waitFor();
@@ -317,6 +321,87 @@ try {
         await shell.waitForSelector(".msg:has-text('Welcome aboard')", {state: "detached"});
         await shell.locator(".folder", {hasText: "Inbox"}).click();
         await shell.waitForSelector(".msg:has-text('Welcome aboard')", {timeout: 15_000});
+    });
+
+    await check("the small delete icon in a row moves just that message to Trash", async () => {
+        const row = shell.locator(".msg", {hasText: "Welcome aboard"});
+        const others = (await shell.locator(".msg").count()) - 1;
+        await row.locator(".m-del").click();
+        await row.waitFor({state: "detached"});
+        assert.equal(await shell.locator(".msg").count(), others);
+        await shell.locator(".folder", {hasText: "Trash"}).click();
+        await shell.locator(".msg", {hasText: "Welcome aboard"}).click();
+        await shell.locator(".reader-bar .icon-btn[title='Restore to Inbox']").click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {state: "detached"});
+        await shell.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')", {timeout: 15_000});
+    });
+
+    await check("right-click: copy in a message; paste, spelling and suggestions while writing", async () => {
+        // The system's menu cannot be clicked from here, so record it instead of showing it.
+        await app.evaluate(({Menu}) => {
+            Menu.prototype.popup = function () {
+                globalThis.lastMenu = this;
+            };
+        });
+        const labels = async () => {
+            for (let i = 0; i < 30; i++) {
+                const l = await app.evaluate(() => globalThis.lastMenu?.items.filter((x) => x.type !== "separator").map((x) => [x.label, x.enabled]));
+                if (l) return Object.fromEntries(l);
+                await sleep(100);
+            }
+            throw new Error("no menu");
+        };
+        const choose = (label) =>
+            app.evaluate((_e, l) => {
+                const item = globalThis.lastMenu.items.find((x) => x.label === l);
+                globalThis.lastMenu = null;
+                item.click();
+            }, label);
+        const clipboard = () => app.evaluate(({clipboard}) => clipboard.readText());
+
+        // This is the real clipboard: put back what was on it afterwards.
+        await app.evaluate(async ({clipboard, ClipboardItem}) => {
+            const copy = async (item) => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async (t) => [t, await item.getType(t)]))));
+            globalThis.savedClipboard = await Promise.all((await clipboard.read()).map(copy));
+            await clipboard.writeText("pasted words");
+        });
+        await shell.locator(".msg", {hasText: "Quarterly report"}).click();
+        const word = shell.frameLocator(".body-frame").locator("b", {hasText: "attached"});
+        await word.dblclick();
+        await word.click({button: "right"});
+        const inMessage = await labels();
+        assert.deepEqual([inMessage["Copy"], inMessage["Select all"], "Paste" in inMessage], [true, true, false]);
+        await choose("Copy");
+        for (let i = 0; i < 20 && !/attached/.test(await clipboard()); i++) await sleep(100);
+        assert.equal((await clipboard()).trim(), "attached");
+
+        const opened = app.waitForEvent("window");
+        await shell.locator("button", {hasText: /^Write$/}).click();
+        const compose = await opened;
+        const editor = compose.locator(".editor");
+        await editor.click();
+        await compose.keyboard.type("helllo ");
+        let menu = {};
+        for (let i = 0; i < 20 && !("hello" in menu); i++) {
+            await sleep(300);
+            await editor.click({button: "right", position: {x: 22, y: 22}});
+            menu = await labels();
+            if (!("hello" in menu)) await app.evaluate(() => void (globalThis.lastMenu = null));
+        }
+        for (const l of ["hello", "Add to dictionary", "Cut", "Copy", "Paste", "Paste without formatting", "Select all", "Spelling"]) assert.ok(l in menu, l);
+        await choose("hello");
+        for (let i = 0; i < 20 && !/hello/.test(await editor.innerText()); i++) await sleep(100);
+        assert.match(await editor.innerText(), /hello/);
+        await compose.keyboard.press("End");
+        await editor.click({button: "right"});
+        await labels();
+        await choose("Paste");
+        for (let i = 0; i < 20 && !/attached/.test(await editor.innerText()); i++) await sleep(100);
+        assert.match(await editor.innerText(), /attached/);
+        await app.evaluate(({clipboard}) => (globalThis.savedClipboard.length ? clipboard.write(globalThis.savedClipboard) : clipboard.clear()));
+        await editor.fill("");
+        await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("compose.html")).destroy());
     });
 
     await check("theme switch recolours the window", async () => {
@@ -420,8 +505,9 @@ try {
     });
 
     await check("no errors in the app pages", async () => {
-        const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT/.test(e));
-        assert.deepEqual(relevant, []);
+        // Pasting formatted text: the page policy drops its inline styles and says so.
+        const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT|compose\.html: Applying inline style violates/.test(e));
+        assert.equal(relevant.join(" // "), "");
     });
 
     // Windows locks some files while the app runs, so look again (at every file) once it has quit.

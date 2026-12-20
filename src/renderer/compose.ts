@@ -28,9 +28,9 @@ const toast = (t: ShellToast): void => {
 // ------------------------------------------------------------------ elements
 
 const from = h("select", {"aria-label": "From"}) as HTMLSelectElement;
-const to = h("input", {type: "text", "aria-label": "To", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
-const cc = h("input", {type: "text", "aria-label": "Cc", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
-const bcc = h("input", {type: "text", "aria-label": "Bcc", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
+const to = h("input", {type: "text", "aria-label": "To", autocomplete: "off", spellcheck: "false"}) as HTMLInputElement;
+const cc = h("input", {type: "text", "aria-label": "Cc", autocomplete: "off", spellcheck: "false"}) as HTMLInputElement;
+const bcc = h("input", {type: "text", "aria-label": "Bcc", autocomplete: "off", spellcheck: "false"}) as HTMLInputElement;
 const subject = h("input", {type: "text", "aria-label": "Subject"}) as HTMLInputElement;
 const editor = h("div", {class: "editor", contenteditable: "true", role: "textbox", "aria-multiline": "true", "aria-label": "Message"}) as HTMLDivElement;
 const plain = h("textarea", {class: "plain-editor", "aria-label": "Message"}) as HTMLTextAreaElement;

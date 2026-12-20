@@ -7,7 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import {app, protocol, shell, type Session, type WebContents} from "electron";
 
-import {isTutaHost, UI_ROOT, UI_SCHEME} from "./constants.js";
+import type {WebService} from "../shared/mail.js";
+import {serviceOfHost, UI_ROOT, UI_SCHEME} from "./constants.js";
 import {createLogger} from "./logger.js";
 import {MAIL_CSP} from "./render.js";
 
@@ -163,12 +164,13 @@ export const isUiUrl = (raw: string): boolean => {
     }
 };
 
-export const isTutaUrl = (raw: string): boolean => {
+/** The web service an address belongs to, or null. */
+export const serviceOfUrl = (raw: string): WebService | null => {
     try {
         const u = new URL(raw);
-        return u.protocol === "https:" && isTutaHost(u.hostname);
+        return u.protocol === "https:" ? serviceOfHost(u.hostname) : null;
     } catch {
-        return false;
+        return null;
     }
 };
 
@@ -182,7 +184,7 @@ export const installWebContentsGuards = (hooks: GuardHooks): void => {
     app.on("web-contents-created", (_event, contents) => {
         contents.on("will-attach-webview", (e) => e.preventDefault());
 
-        const isWeb = () => isTutaUrl(contents.getURL() || "");
+        const webService = () => serviceOfUrl(contents.getURL() || "");
         const guardNavigation = (e: Electron.Event, url: string, isMainFrame: boolean): void => {
             const current = contents.getURL() || "";
             if (isUiUrl(current) || current === "") {
@@ -193,7 +195,8 @@ export const installWebContentsGuards = (hooks: GuardHooks): void => {
                 return;
             }
             // Web account views may move around their own service only.
-            if (isWeb() && isTutaUrl(url)) return;
+            const service = webService();
+            if (service && serviceOfUrl(url) === service) return;
             e.preventDefault();
             if (/^(https?|mailto):/i.test(url)) hooks.externalLink(url, contents);
         };
@@ -205,13 +208,13 @@ export const installWebContentsGuards = (hooks: GuardHooks): void => {
         contents.on("will-frame-navigate", (e) => {
             if (e.isMainFrame) return;
             if (e.url.startsWith("cstation://mail/") || e.url.startsWith("cstation://render/") || /^about:(blank|srcdoc)$/.test(e.url)) return;
-            if (isWeb()) return; // Tuta's own frames (sandboxed mail bodies)
+            if (webService()) return; // the service's own frames, such as sandboxed mail bodies
             e.preventDefault();
             if (/^(https?|mailto):/i.test(e.url)) hooks.externalLink(e.url, contents);
         });
 
         contents.setWindowOpenHandler(({url}) => {
-            if (/^(https?|mailto):/i.test(url) && !(isWeb() && isTutaUrl(url))) hooks.externalLink(url, contents);
+            if (/^(https?|mailto):/i.test(url) && !(webService() === "tuta" && serviceOfUrl(url) === "tuta")) hooks.externalLink(url, contents);
             return {action: "deny"};
         });
 
@@ -226,7 +229,7 @@ export const denyAllPermissions = (session: Session): void => {
     session.setDevicePermissionHandler(() => false);
 };
 
-/** Web accounts (Tuta): notifications (if enabled), clipboard write and fullscreen only. */
+/** Web accounts (Tuta, Yahoo): notifications (if enabled), clipboard write and fullscreen only. */
 export const applyWebPermissions = (session: Session, notificationsEnabled: () => boolean): void => {
     const decide = (permission: string): boolean => {
         switch (permission) {

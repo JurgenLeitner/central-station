@@ -17,6 +17,45 @@ const toAddresses = (v: AddressObject | AddressObject[] | undefined): Address[] 
     return out;
 };
 
+/** Picture type from the file's first bytes, because senders often label pictures wrongly. */
+export const imageType = (b: Buffer): string | null => {
+    const head = b.subarray(0, 12).toString("latin1");
+    if (head.startsWith("\x89PNG")) return "image/png";
+    if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
+    if (/^GIF8[79]a/.test(head)) return "image/gif";
+    if (/^RIFF[\s\S]{4}WEBP/.test(head)) return "image/webp";
+    if (/^[\s\S]{4}ftypavi[fs]/.test(head)) return "image/avif";
+    if (head.startsWith("BM")) return "image/bmp";
+    if (head.startsWith("\0\0\x01\0")) return "image/x-icon";
+    return null;
+};
+
+/** "cid:" references vary in capitals, encoding and brackets between mail programs. */
+const cidKey = (s: string): string => {
+    let out = s.replace(/&amp;/g, "&");
+    try {
+        out = decodeURIComponent(out);
+    } catch {
+        /* a stray % */
+    }
+    return out.trim().replace(/^<|>$/g, "").toLowerCase();
+};
+
+/** Put pictures that were sent inside the message into its HTML. Returns the ids that were used. */
+const embedPictures = (html: string, parts: Array<{contentId?: string; content: Buffer}>): {html: string; used: Set<string>} => {
+    const byId = new Map(parts.filter((a) => a.contentId).map((a) => [cidKey(a.contentId!), a.content]));
+    const used = new Set<string>();
+    const out = html.replace(/\bcid:([^'"\s<>)]{1,256})/gi, (whole, ref: string) => {
+        const id = cidKey(ref);
+        const content = byId.get(id);
+        const type = content && imageType(content);
+        if (!content || !type) return whole;
+        used.add(id);
+        return `data:${type};base64,${content.toString("base64")}`;
+    });
+    return {html: out, used};
+};
+
 export interface ParsedMessage {
     from: Address[];
     to: Address[];
@@ -37,7 +76,8 @@ export interface ParsedMessage {
 }
 
 export const parseMessage = async (raw: Buffer): Promise<ParsedMessage> => {
-    const p: ParsedMail = await simpleParser(raw);
+    const p: ParsedMail = await simpleParser(raw, {keepCidLinks: true});
+    const body = typeof p.html === "string" ? embedPictures(p.html, p.attachments) : null;
     const refs = Array.isArray(p.references) ? p.references : p.references ? p.references.split(/\s+/) : [];
     let n = 0;
     return {
@@ -51,13 +91,15 @@ export const parseMessage = async (raw: Buffer): Promise<ParsedMessage> => {
         messageId: p.messageId ?? "",
         references: refs.filter(Boolean),
         inReplyTo: p.inReplyTo ?? "",
-        html: typeof p.html === "string" ? p.html : null,
+        html: body?.html ?? null,
         text: p.text ?? "",
         textAsHtml: p.textAsHtml ?? "",
         quoteHtml: "",
         attachments: p.attachments.map((a) => {
             n++;
-            const inline = a.contentDisposition === "inline" && !!a.related && a.contentType.startsWith("image/");
+            // Already visible in the body: not listed as an attachment, unless the sender marked it as one.
+            const shown = !!a.contentId && !!body?.used.has(cidKey(a.contentId));
+            const inline = a.contentType.startsWith("image/") && (a.contentDisposition === "inline" ? !!a.related || shown : shown && a.contentDisposition !== "attachment");
             return {
                 name: (a.filename || `attachment-${n}${a.contentType === "message/rfc822" ? ".eml" : ""}`).replace(/[\u0000-\u001f]/g, ""),
                 mime: a.contentType || "application/octet-stream",

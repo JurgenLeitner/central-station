@@ -8,7 +8,8 @@ Central Station keeps no mailbox archive. What it writes, inside its data folder
 | Account list (addresses, server names, order, colours; no secrets) | `accounts.json` | a few KB |
 | Encrypted sign-ins | `vault.bin` | a few KB |
 | Encrypted header cache: first page of each folder (sender, subject, date, flags) | `header-cache/` | budget 10, 25 or 50 MB (default 50) |
-| Tuta's web data (its own sign-in and offline data) | `Partitions/web-*` | set by Tuta |
+| Spelling dictionaries you turned on and your system lacks | `Dictionaries/` | about 1 MB each, German 7 MB |
+| Website accounts, Tuta and Yahoo (their own sign-in and offline data) | `Partitions/web-*` | set by the provider |
 | Engine caches | `Cache`, `Code Cache`, `GPUCache` | HTTP cache capped from the allowance |
 | Small diagnostic log | `logs/` | 2 x 256 KB |
 

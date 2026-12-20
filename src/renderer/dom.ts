@@ -61,24 +61,7 @@ export const icon = (name: IconName): Element => {
 export const iconButton = (name: IconName, title: string, onClick: (e: Event) => void, extra = ""): HTMLButtonElement =>
     h("button", {class: `icon-btn ${extra}`.trim(), title, "aria-label": title, on: {click: onClick}}, icon(name));
 
-export {formatSize as formatBytes} from "../shared/format.js";
-
-const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-
-/** List date: time today, "Yesterday", weekday within a week, else "12 Dec" / "12 Dec 2025". */
-export const listDate = (ms: number, actual: boolean): string => {
-    if (!ms) return "";
-    const d = new Date(ms);
-    const now = new Date();
-    if (sameDay(d, now)) return d.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
-    if (!actual) {
-        const y = new Date(now);
-        y.setDate(now.getDate() - 1);
-        if (sameDay(d, y)) return "Yesterday";
-        if (now.getTime() - d.getTime() < 6 * 86400_000) return d.toLocaleDateString("en-GB", {weekday: "short"});
-    }
-    return d.toLocaleDateString("en-GB", d.getFullYear() === now.getFullYear() ? {day: "numeric", month: "short"} : {day: "numeric", month: "short", year: "numeric"});
-};
+export {formatSize as formatBytes, listDate} from "../shared/format.js";
 
 export const fullDate = (ms: number): string =>
     ms ? new Date(ms).toLocaleString("en-GB", {weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit"}) : "";

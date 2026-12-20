@@ -332,18 +332,53 @@ test("IMAP presets use encrypted connections", () => {
 // ------------------------------------------------------------------ Tuta, network, updater
 
 test("Tuta unread count is read from the page title", () => {
-    assert.equal(unreadFromTitle("(12) Tuta Mail"), 12);
-    assert.equal(unreadFromTitle("Tuta Mail"), 0);
-    assert.equal(unreadFromTitle("Inbox (3)"), 0);
+    assert.equal(unreadFromTitle("tuta", "(12) Tuta Mail"), 12);
+    assert.equal(unreadFromTitle("tuta", "Tuta Mail"), 0);
+    assert.equal(unreadFromTitle("tuta", "Inbox (3)"), 0);
+});
+
+test("Yahoo unread count is read from the page title, not from subjects", () => {
+    assert.equal(unreadFromTitle("yahoo", "(7 unread) - someone@yahoo.com - Yahoo Mail"), 7);
+    assert.equal(unreadFromTitle("yahoo", "(7) - someone@yahoo.com - Yahoo Mail"), 7);
+    assert.equal(unreadFromTitle("yahoo", "someone@yahoo.com - Yahoo Mail"), 0);
+    assert.equal(unreadFromTitle("yahoo", "Report (2024) - someone@yahoo.com - Yahoo Mail"), 0);
+    assert.equal(unreadFromTitle("yahoo", "(2024) Report - someone@yahoo.com - Yahoo Mail"), 0);
+});
+
+test("Yahoo sessions reach Yahoo and its robot check only; services never mix", () => {
+    const yahoo = (url, type) => decideWebRequest("yahoo", url, type);
+    assert.equal(yahoo("https://mail.yahoo.com/", "mainFrame"), true);
+    assert.equal(yahoo("https://login.yahoo.com/", "mainFrame"), true);
+    assert.equal(yahoo("https://s.yimg.com/x.js", "script"), true);
+    assert.equal(yahoo("https://www.google.com/recaptcha/api.js", "script"), true);
+    assert.equal(yahoo("https://www.google.com/recaptcha/", "mainFrame"), false);
+    assert.equal(yahoo("https://www.google.com/other.js", "script"), false);
+    assert.equal(yahoo("https://pagead2.googlesyndication.com/x.js", "script"), false);
+    assert.equal(yahoo("https://notyahoo.com/", "mainFrame"), false);
+    assert.equal(yahoo("http://mail.yahoo.com/", "mainFrame"), false);
+    assert.equal(yahoo("https://app.tuta.com/", "mainFrame"), false);
+    assert.equal(decideWebRequest("tuta", "https://mail.yahoo.com/", "mainFrame"), false);
+    assert.equal(decideWebRequest("tuta", "https://www.google.com/recaptcha/api.js", "script"), false);
+});
+
+test("website accounts keep their service; older ones without a known service are Tuta", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cs-web-"));
+    const rec = (id, service) => ({id, kind: "web", email: "Mail", name: "", color: "", signature: "", service});
+    try {
+        fs.writeFileSync(path.join(dir, "accounts.json"), JSON.stringify({accounts: [rec("aaaa-1", "yahoo"), rec("aaaa-2", "tuta"), rec("aaaa-3", "constructor")]}));
+        assert.deepEqual(new (load("main/accounts.js").AccountStore)(dir).all().map((a) => a.service), ["yahoo", "tuta", "tuta"]);
+    } finally {
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
 });
 
 test("Tuta sessions may only reach Tuta (and https images)", () => {
-    assert.equal(decideWebRequest("https://app.tuta.com/", "mainFrame"), true);
-    assert.equal(decideWebRequest("wss://app.tuta.com/event", "webSocket"), true);
-    assert.equal(decideWebRequest("http://app.tuta.com/", "mainFrame"), false);
-    assert.equal(decideWebRequest("https://evil.example/x.js", "script"), false);
-    assert.equal(decideWebRequest("https://images.example/x.png", "image"), true);
-    assert.equal(decideWebRequest("https://tuta.com.evil.example/", "mainFrame"), false);
+    assert.equal(decideWebRequest("tuta", "https://app.tuta.com/", "mainFrame"), true);
+    assert.equal(decideWebRequest("tuta", "wss://app.tuta.com/event", "webSocket"), true);
+    assert.equal(decideWebRequest("tuta", "http://app.tuta.com/", "mainFrame"), false);
+    assert.equal(decideWebRequest("tuta", "https://evil.example/x.js", "script"), false);
+    assert.equal(decideWebRequest("tuta", "https://images.example/x.png", "image"), true);
+    assert.equal(decideWebRequest("tuta", "https://tuta.com.evil.example/", "mainFrame"), false);
 });
 
 test("updater compares versions and reads releases and checksums", () => {
@@ -433,4 +468,62 @@ test("only Primary notifies; another section gets a dot until it is opened", asy
     await svc.list("a", "inbox", null, "", "promotions");
     assert.deepEqual(svc.allSections(), {a: {promotions: false}});
     assert.deepEqual(svc.cachedList("a", "inbox", "promotions").items, [sale]);
+});
+
+test("pictures sent inside a message show, however the sender wrote the reference", async () => {
+    const {parseMessage} = load("main/mime.js");
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const parse = (ref, {id = "i1@x", disp = "inline", mime = "image/png"} = {}) =>
+        parseMessage(
+            Buffer.from(
+                `From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B\r\n\r\n--B\r\nContent-Type: text/html\r\n\r\n<img src="cid:${ref}">\r\n--B\r\nContent-Type: ${mime}; name="a.png"\r\n${disp ? `Content-Disposition: ${disp}; filename="a.png"\r\n` : ""}Content-ID: <${id}>\r\nContent-Transfer-Encoding: base64\r\n\r\n${png}\r\n--B--\r\n`,
+            ),
+        );
+    for (const args of [["i1@x"], ["i1%40x"], ["I1@X"], ["i1@x", {mime: "image/jpg"}], ["i1@x", {mime: "application/octet-stream"}], ["i1@x", {disp: ""}]]) {
+        const m = await parse(...args);
+        assert.ok(cleanHtml(m.html, false).html.includes(`src="data:image/png;base64,${png}"`), JSON.stringify(args));
+    }
+    assert.equal((await parse("i1@x", {disp: ""})).attachments[0].inline, true, "not listed as an attachment as well");
+    assert.equal((await parse("i1@x", {disp: "attachment"})).attachments[0].inline, false);
+    assert.doesNotMatch(cleanHtml((await parse("other@x")).html, false).html, /src=/);
+});
+
+test("linked pictures: http is tried over https, backgrounds count and load too", async () => {
+    const {inlineRemoteImages} = load("main/render.js");
+    const mail = `<style>@import url("https://t.example/x.css");@font-face{font-family:F;src:url(https://t.example/f.woff)}.a{background:url('https://i.example/bg.png') no-repeat}</style>
+        <img src="http://i.example/a.png"><img src="//i.example/b.png"><div style="background-image:url(https://i.example/c.png)">x</div><table background="https://i.example/d.png"><tr><td>url(https://i.example/text.png)</td></tr></table>`;
+    const off = cleanHtml(mail, false);
+    assert.equal(off.blocked, 5);
+    assert.doesNotMatch(off.html.replace(/<td>.*<\/td>/, ""), /i\.example|t\.example/);
+    const on = cleanHtml(mail, true);
+    assert.deepEqual([...on.remote].sort(), ["a", "b", "bg", "c", "d"].map((n) => `https://i.example/${n}.png`));
+    const fetched = [];
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]);
+    const html = await inlineRemoteImages(on.html, on.remote, async (url) => {
+        fetched.push(url);
+        return url.endsWith("/b.png") ? new Response("<html>not a picture", {headers: {"content-type": "image/png"}}) : new Response(png, {headers: {"content-type": "application/octet-stream"}});
+    });
+    assert.equal(fetched.length, 5);
+    assert.equal(html.match(/data:image\/png;base64,/g).length, 4, "the file's contents decide, not its label");
+    assert.doesNotMatch(html, /cs-remote|data-remote/);
+    assert.match(html, /<td>url\(https:\/\/i\.example\/text\.png\)<\/td>/, "visible text is left alone");
+});
+
+test("list dates always carry the date", () => {
+    const {listDate} = load("shared/format.js");
+    const now = new Date(2026, 11, 20, 12, 0);
+    const at = (...d) => new Date(...d).getTime();
+    assert.equal(listDate(at(2026, 11, 20, 9, 5), false, now), "09:05");
+    assert.equal(listDate(at(2026, 11, 19, 23, 59), false, now), "Yesterday 19 Dec");
+    assert.equal(listDate(at(2026, 11, 17, 8, 0), false, now), "Thu 17 Dec");
+    assert.equal(listDate(at(2026, 11, 13, 8, 0), false, now), "13 Dec");
+    assert.equal(listDate(at(2025, 11, 12, 8, 0), false, now), "12 Dec 2025");
+    assert.equal(listDate(at(2026, 11, 19, 8, 0), true, now), "19 Dec");
+    assert.equal(listDate(at(2026, 11, 31, 8, 0), false, new Date(2027, 0, 1, 9)), "Yesterday 31 Dec");
+    assert.equal(listDate(0, false, now), "");
+});
+
+test("spelling languages: English always, others only if known", () => {
+    assert.deepEqual(defaultPrefs().privacy.spellLanguages, ["en"]);
+    assert.deepEqual(sanitizePrefs({privacy: {spellLanguages: ["de", "xx", "ru", 5]}}).privacy.spellLanguages, ["en", "ru", "de"]);
 });
