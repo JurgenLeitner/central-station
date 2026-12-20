@@ -9,6 +9,8 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {test} from "node:test";
 
+import {withSections} from "../gmail-like.mjs";
+
 const require = createRequire(import.meta.url);
 const dist = path.resolve(import.meta.dirname, "..", "..", "dist", "main");
 
@@ -225,6 +227,76 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
             await p.close();
             gm.close?.();
         }
+    });
+
+    test("Gmail's inbox sections: Primary is the rest, and only other mail is filed away", async () => {
+        const special = (use) => ({"special-use": use, messages: []});
+        const inSection = (s) => `X-Test-Section: ${s}\r\n`;
+        const gmailLike = () =>
+            hoodiecrow({
+                secureConnection: true,
+                credentials,
+                plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS", "X-GM-EXT-1"],
+                storage: {
+                    INBOX: {
+                        messages: [
+                            {raw: msg("Ann <ann@example.com>", "Personal 1", "x"), flags: ["\\Seen"]},
+                            {raw: msg("Shop <shop@example.com>", "Sale", "x", inSection("promotions"))},
+                            ...Array.from({length: 60}, (_, i) => ({raw: msg("Bank <bank@example.com>", `Update ${i + 1}`, "x", inSection("updates")), flags: ["\\Seen"]})),
+                            {raw: msg("Ben <ben@example.com>", "Personal 2", "x")},
+                        ],
+                    },
+                    "": {separator: "/", folders: {Sent: special("\\Sent"), Drafts: special("\\Drafts"), Trash: special("\\Trash")}},
+                },
+            });
+        const start = (srv) => new Promise((resolve) => srv.listen(0, "127.0.0.1", () => resolve(srv.server.address().port)));
+        const subjects = (page) => page.items.map((m) => m.subject);
+
+        const gm = withSections(gmailLike());
+        const p = new ImapProvider("acc5", "testuser@example.com", "", {...settings, imapPort: await start(gm)}, "testpass");
+        try {
+            const primary = await p.list("inbox", null, "", "primary");
+            assert.equal(primary.section, "primary");
+            assert.deepEqual(subjects(primary), ["Personal 2", "Personal 1"]);
+            assert.deepEqual(subjects(await p.list("inbox", null, "", "promotions")), ["Sale"]);
+            assert.deepEqual(subjects(await p.list("inbox", null, "", "forums")), []);
+
+            const one = await p.list("inbox", null, "", "updates");
+            assert.equal(one.items.length, 50);
+            await p.trash("inbox", one.items.slice(0, 5).map((m) => m.id)); // must not make paging skip anything
+            const two = await p.list("inbox", one.next, "", "updates");
+            assert.deepEqual(subjects(two), Array.from({length: 10}, (_, i) => `Update ${10 - i}`));
+            assert.equal(two.next, null);
+
+            assert.deepEqual(subjects(await p.list("inbox", null, "Sale", "primary")), ["Sale"], "a search covers the whole Inbox");
+
+            const s = await p.sections();
+            assert.equal(s.primaryUnread, 1);
+            assert.deepEqual(Object.keys(s.others), ["promotions", "updates"], "empty sections are left out");
+            assert.deepEqual([s.others.promotions.unread, s.others.updates.unread], [true, false]);
+
+            await p.poll();
+            gm.appendMessage("INBOX", [], false, msg("Shop <shop@example.com>", "More sale", "x", inSection("promotions")));
+            gm.appendMessage("INBOX", [], false, msg("Cat <cat@example.com>", "Personal 3", "x"));
+            assert.deepEqual((await p.poll()).newInbox.map((m) => [m.subject, m.section]), [["More sale", "promotions"], ["Personal 3", undefined]]);
+        } finally {
+            await p.close();
+            gm.close?.();
+        }
+
+        // A server that refuses the search: show everything rather than hide mail.
+        const refuses = gmailLike();
+        const q = new ImapProvider("acc6", "testuser@example.com", "", {...settings, imapPort: await start(refuses)}, "testpass");
+        try {
+            assert.equal(await q.sections(), null);
+            const page = await q.list("inbox", null, "", "primary");
+            assert.equal(page.section, undefined);
+            assert.equal(page.total, 63);
+        } finally {
+            await q.close();
+            refuses.close?.();
+        }
+        assert.equal(await provider.sections(), null, "ordinary IMAP servers have no sections");
     });
 
     test("empties Trash", async () => {

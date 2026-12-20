@@ -30,7 +30,7 @@ Components use colour roles only, never fixed colours. The roles and all values 
 | `accent`, `accentText` | Interaction colour and text on it |
 | `danger`, `warning`, `success`, `info`, `star`, `markBg`, `markText` | Signals and highlights |
 
-Themes: **Linen** (default light), **Porcelain**, **Sage**, **Dusk** (default dark), **Graphite**, **Evergreen**. An accent can be a preset or any colour.
+Themes: **Porcelain** (the default look), **Linen**, **Sage**, **Dusk** (default dark), **Graphite**, **Evergreen**. An accent can be a preset or any colour.
 
 The contrast test (`test/unit/core.test.mjs`) requires, per theme: body text at least 7:1 on the reader, list, accounts column and raised surfaces; secondary text at least 4.5:1 on the reader; text on the accent at least 4.5:1. A custom accent is not covered by the test.
 

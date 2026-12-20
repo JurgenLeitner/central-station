@@ -8,6 +8,16 @@ export type FolderId = (typeof FOLDERS)[number];
 
 export const FOLDER_LABELS: Record<FolderId, string> = {inbox: "Inbox", sent: "Sent", drafts: "Drafts", trash: "Trash"};
 
+/** Gmail's inbox sections. Primary is everything Gmail did not put in one of the others. */
+export const SECTIONS = ["primary", "promotions", "social", "updates", "forums"] as const;
+export type SectionId = (typeof SECTIONS)[number];
+export type OtherSection = Exclude<SectionId, "primary">;
+export const OTHER_SECTIONS = SECTIONS.filter((s): s is OtherSection => s !== "primary");
+export const SECTION_LABELS: Record<SectionId, string> = {primary: "Primary", promotions: "Promotions", social: "Social", updates: "Updates", forums: "Forums"};
+
+/** What the UI needs to draw the sections row: only sections that hold mail are listed; true = something new. */
+export type SectionDots = Partial<Record<OtherSection, boolean>>;
+
 export type AccountKind = "gmail" | "imap" | "web";
 
 export interface Address {
@@ -54,6 +64,8 @@ export interface MessageSummary {
     unread: boolean;
     starred: boolean;
     hasAttachments: boolean;
+    /** Set when Gmail filed an Inbox message outside Primary. */
+    section?: OtherSection;
 }
 
 export interface ListPage {

@@ -1,16 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Porcelain palette: cool greys and white with the indigo accent #3e58b0 -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#c8693c"/>
-      <stop offset="1" stop-color="#8f3f1f"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f5f6f8"/>
+      <stop offset="1" stop-color="#d5d9e0"/>
     </linearGradient>
+    <clipPath id="env"><rect x="72" y="122" width="368" height="268" rx="36"/></clipPath>
   </defs>
   <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)"/>
-  <!-- three lines (accounts) converging on one station -->
-  <path d="M96 440 L206 318 M416 440 L306 318 M256 336 V448" fill="none" stroke="#fff" stroke-opacity=".78" stroke-width="26" stroke-linecap="round"/>
-  <!-- station clock -->
-  <circle cx="256" cy="200" r="122" fill="#fff"/>
-  <circle cx="256" cy="200" r="122" fill="none" stroke="#5e2812" stroke-opacity=".18" stroke-width="10"/>
-  <path d="M256 128 V200 L304 232" fill="none" stroke="#9b4422" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="200" r="13" fill="#9b4422"/>
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="none" stroke="#bcc1c9" stroke-width="8"/>
+  <!-- envelope: the flap and the folded sides read as an M -->
+  <g clip-path="url(#env)">
+    <rect x="72" y="122" width="368" height="268" fill="#ffffff"/>
+    <path d="M72 122 H136 V390 H72 Z M376 122 H440 V390 H376 Z" fill="#8397d6"/>
+    <path d="M72 122 H136 L256 220 L376 122 H440 V184 L256 330 L72 184 Z" fill="#3e58b0"/>
+    <path d="M136 122 H376 L256 220 Z" fill="#e3e6eb"/>
+  </g>
 </svg>

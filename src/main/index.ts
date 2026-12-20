@@ -7,7 +7,7 @@ import path from "node:path";
 import {app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent} from "electron";
 
 import {APP_ACTIONS, STORAGE_CLEAR_KINDS, type AddImapRequest, type AppAction, type AppInfo, type ShellTheme, type StorageClearKind, type WebViewBounds} from "../shared/ipc.js";
-import {displayName, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
+import {displayName, SECTIONS, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
 import {httpCacheBudgetMB, type Prefs} from "../shared/prefs.js";
 import {resolveActiveTheme, shellVariables} from "../shared/theme-vars.js";
 import {AccountStore} from "./accounts.js";
@@ -21,7 +21,7 @@ import {createLogger, initLogger} from "./logger.js";
 import {MailService} from "./mail-service.js";
 import {apiFetch, lockDownAppSession} from "./network.js";
 import {PrefsStore} from "./prefs-store.js";
-import {IMAP_PRESETS} from "./providers/presets.js";
+import {IMAP_PRESETS, isPresetLink} from "./providers/presets.js";
 import {denyAllPermissions, installWebContentsGuards, openExternalSafely, registerPrivilegedSchemes, registerUiProtocol} from "./security.js";
 import {runStartupCleanup, StorageManager} from "./storage.js";
 import {checkForUpdates} from "./updater.js";
@@ -128,7 +128,7 @@ const syncNativeTheme = (p: Prefs): void => {
 const toast = (t: Parameters<MainWindow["toast"]>[0]) => mainWindow?.toast(t);
 
 const pushCounts = (): void => {
-    const payload = {counts: mail.allCounts(), web: Object.fromEntries(webUnread)};
+    const payload = {counts: mail.allCounts(), sections: mail.allSections(), web: Object.fromEntries(webUnread)};
     mainWindow?.send("mail:counts", payload);
     let total = mail.totalUnread();
     for (const n of webUnread.values()) total += n;
@@ -599,7 +599,7 @@ function registerIpc(): void {
     });
     handle("app:licence", () => readLicence());
     handle("app:open-link", (_e, url) => {
-        if (typeof url === "string" && /^https:\/\/(github\.com|console\.cloud\.google\.com|support\.google\.com|developers\.google\.com|myaccount\.google\.com|help\.yahoo\.com|help\.aol\.com|support\.apple\.com|support\.gmx\.com|hilfe\.web\.de|support\.mail\.com|www\.fastmail\.help|www\.zoho\.com|posteo\.de|kb\.mailbox\.org|tuta\.com)\//.test(url)) openExternalSafely(url);
+        if (typeof url === "string" && (isPresetLink(url) || /^https:\/\/(github\.com|console\.cloud\.google\.com|support\.google\.com|developers\.google\.com|myaccount\.google\.com|tuta\.com)\//.test(url))) openExternalSafely(url);
     });
     handle("storage:report", () => storage.report(), true);
     handle(
@@ -717,12 +717,13 @@ function registerIpc(): void {
     );
 
     // ---------------------------------------------------------------- mail
-    handle("mail:counts", () => ({counts: mail.allCounts(), web: Object.fromEntries(webUnread)}));
-    handle("mail:list", async (_e, accountId, folder, cursor, query, cacheOnly) => {
+    handle("mail:counts", () => ({counts: mail.allCounts(), sections: mail.allSections(), web: Object.fromEntries(webUnread)}));
+    handle("mail:list", async (_e, accountId, folder, cursor, query, cacheOnly, section) => {
         const acc = str(accountId, 64);
         const f = folderArg(folder);
-        if (cacheOnly === true) return mail.cachedList(acc, f);
-        return mail.list(acc, f, typeof cursor === "string" ? cursor.slice(0, 500) : null, typeof query === "string" ? query.slice(0, 500) : "");
+        const s = f === "inbox" ? SECTIONS.find((x) => x === section) : undefined;
+        if (cacheOnly === true) return mail.cachedList(acc, f, s);
+        return mail.list(acc, f, typeof cursor === "string" ? cursor.slice(0, 500) : null, typeof query === "string" ? query.slice(0, 500) : "", s);
     });
     handle("mail:open", (_e, accountId, folder, id, images) => mail.open(str(accountId, 64), folderArg(folder), str(id, 200), images === true));
     handle("mail:mark", (_e, accountId, folder, ids, unread) => mail.mark(str(accountId, 64), folderArg(folder), idsArg(ids), unread === true));

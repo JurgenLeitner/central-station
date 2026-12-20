@@ -1,11 +1,20 @@
 /** What every mail provider (Gmail API, IMAP) offers the rest of the app. */
 
-import type {FolderCounts, FolderId, MessageSummary} from "../../shared/mail.js";
+import type {FolderCounts, FolderId, MessageSummary, OtherSection, SectionId} from "../../shared/mail.js";
 
 export interface RawPage {
     items: MessageSummary[];
     next: string | null;
     total: number | null;
+    /** The section this page was limited to; absent when the server has no sections (the whole folder is listed). */
+    section?: SectionId;
+}
+
+export interface SectionState {
+    /** Unread messages in Primary. */
+    primaryUnread: number;
+    /** Sections that hold mail, with their newest message. */
+    others: Partial<Record<OtherSection, {newest: string; unread: boolean}>>;
 }
 
 export interface OutgoingMessage {
@@ -20,7 +29,10 @@ export interface MailProvider {
     /** Check the connection and credentials. Throws AuthError when the user must sign in again. */
     verify(): Promise<void>;
     counts(): Promise<Record<FolderId, FolderCounts>>;
-    list(folder: FolderId, cursor: string | null, query: string): Promise<RawPage>;
+    /** `section` limits the Inbox to one Gmail section; ignored when searching and by servers without sections. */
+    list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage>;
+    /** Gmail's inbox sections, or null when the server has none. */
+    sections(): Promise<SectionState | null>;
     /** The complete message source (RFC 822). */
     fetchRaw(folder: FolderId, id: string): Promise<Buffer>;
     setUnread(folder: FolderId, ids: string[], unread: boolean): Promise<void>;

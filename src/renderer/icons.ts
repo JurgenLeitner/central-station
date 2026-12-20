@@ -7,8 +7,8 @@ const svg = (body: string, extra = ""): string =>
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
 
 export const ICONS = {
-    /** Brand mark: a station clock over converging lines (many lines, one place). */
-    brand: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="6.2" fill="currentColor" opacity=".95"/><path d="M12 5.6V9l2.4 1.5" fill="none" stroke="var(--c-chrome, #fff)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 21.5 9.5 15M21 21.5 14.5 15M12 15.8v5.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity=".75"/></svg>`,
+    /** Brand mark: an envelope whose flap and sides read as an M (as in assets/icon.svg). */
+    brand: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4.5H5L12 10.2 19 4.5h.5A2.5 2.5 0 0 1 22 7v.6l-10 8-10-8V7a2.5 2.5 0 0 1 2.5-2.5Z" fill="currentColor"/><path d="M2 10.2l3.4 2.7v6.6h-.9A2.5 2.5 0 0 1 2 17ZM22 10.2l-3.4 2.7v6.6h.9A2.5 2.5 0 0 0 22 17Z" fill="currentColor" opacity=".55"/></svg>`,
     sidebar: svg(`<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/><path d="M6 8h1.5M6 11h1.5"/>`),
     reload: svg(`<path d="M20 11.5A8 8 0 1 1 17.7 6"/><path d="M20 4.5V9h-4.5"/>`),
     back: svg(`<path d="M15 18l-6-6 6-6"/>`),

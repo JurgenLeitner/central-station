@@ -2,7 +2,7 @@
 
 import type {ChangedEvent, SelectRequest, ShellState, ShellTheme, ShellToast} from "../shared/ipc.js";
 import {localiseTitles, platformKeys} from "../shared/keys.js";
-import {displayName, FOLDER_LABELS, FOLDERS, type AccountInfo, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
+import {displayName, FOLDER_LABELS, FOLDERS, SECTION_LABELS, SECTIONS, type SectionDots, type SectionId, type AccountInfo, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
 import type {Prefs} from "../shared/prefs.js";
 import {action, applyThemeVars, bridge, contextMenu, errorText, formatBytes, fullDate, h, icon, iconButton, invoke, listDate} from "./dom.js";
 import {setIcon, type IconName} from "./icons.js";
@@ -29,6 +29,9 @@ let current: {accountId: string; folder: FolderId | null} | null = null;
 let items: MessageSummary[] = [];
 let nextCursor: string | null = null;
 let query = "";
+/** Gmail's inbox sections per account; empty for servers without them. */
+let sections: Record<string, SectionDots> = {};
+let section: SectionId = "primary";
 let listBusy = false;
 let listError: string | null = null;
 let listFromCache = false;
@@ -410,7 +413,7 @@ const renderSidebar = (): void => {
             h("button", {class: "btn primary compose-btn", disabled: !canCompose, title: platformKeys("Write a message (Ctrl+N)", state?.platform ?? ""), on: {click: () => void compose("new")}}, icon("compose"), "Write"),
         ),
         list,
-        h("div", {class: "side-bottom"}, h("button", {class: "btn ghost", on: {click: () => void settings.addAccountFlow()}}, icon("plus"), "Add account")),
+        h("div", {class: "side-bottom"}, h("button", {class: "btn ghost", on: {click: () => settings.addAccount()}}, icon("plus"), "Add account")),
     );
     list.scrollTop = scroll;
 };
@@ -442,7 +445,9 @@ const selectFolder = async (accountId: string, folder: FolderId): Promise<void> 
         $("mail").classList.remove("web-mode");
         void invoke("web:select", null);
     }
-    const same = current?.accountId === accountId && current.folder === folder;
+    // Inbox always opens on Primary.
+    const same = current?.accountId === accountId && current.folder === folder && section === "primary";
+    section = "primary";
     current = {accountId, folder};
     if (!expanded().has(accountId)) setExpanded(accountId, true);
     if (!same) {
@@ -476,6 +481,7 @@ const renderListShell = (): void => {
         if (searchTimer) clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
             query = search.value.trim();
+            renderSections();
             selectedId = null;
             checked.clear();
             clearDetail();
@@ -504,6 +510,7 @@ const renderListShell = (): void => {
             {class: "list-head"},
             h("div", {class: "list-title"}, h("h1", null, FOLDER_LABELS[folder], h("span", {class: "sub"}, acc.email)), tools),
             h("div", {class: "search"}, icon("search"), search),
+            h("nav", {class: "sections", id: "sections", "aria-label": "Inbox sections", hidden: true}),
         ),
         h("div", {class: "bulk", id: "bulk", hidden: true}),
         h("div", {class: "list-scroll", id: "list-scroll", tabindex: "0", role: "listbox", "aria-label": "Messages", "aria-multiselectable": "true"}),
@@ -513,18 +520,55 @@ const renderListShell = (): void => {
         if (nextCursor && !listBusy && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) void loadList(true);
     });
     scroller.addEventListener("keydown", onListKey);
+    renderSections();
+};
+
+/** The slim row under the search box: only for inboxes with sections, and only sections that hold mail. */
+const renderSections = (): void => {
+    const nav = $("sections");
+    if (!nav) return;
+    const dots = current?.folder === "inbox" ? sections[current.accountId] : undefined;
+    const shown = SECTIONS.filter((s) => s === "primary" || s === section || (dots && dots[s] !== undefined));
+    nav.hidden = !dots || shown.length < 2;
+    if (nav.hidden) return;
+    nav.replaceChildren(
+        ...shown.map((s) => {
+            const fresh = s !== "primary" && s !== section && dots?.[s] === true;
+            return h(
+                "button",
+                // A search covers the whole Inbox, so no section is marked meanwhile.
+                {class: "section", "aria-current": !query && s === section ? "true" : undefined, title: fresh ? `${SECTION_LABELS[s]}: new mail` : undefined, on: {click: () => void selectSection(s)}},
+                SECTION_LABELS[s],
+                fresh ? h("span", {class: "dot", "aria-label": "new mail"}) : null,
+            );
+        }),
+    );
+};
+
+const selectSection = async (s: SectionId): Promise<void> => {
+    if (s === section && !query) return void loadList(false, true);
+    section = s;
+    query = "";
+    items = [];
+    nextCursor = null;
+    checked.clear();
+    selectedId = null;
+    clearDetail();
+    renderListShell();
+    await loadList(false);
 };
 
 const loadList = async (more: boolean, quiet = false): Promise<void> => {
     const cur = current;
     if (!cur?.folder) return;
     const folder = cur.folder;
+    const part = folder === "inbox" ? section : null;
     const token = ++listToken;
     listBusy = true;
     listError = null;
     if (!more && !quiet && !query) {
         // Show the encrypted header cache instantly while the server answers.
-        const cached = await invoke<ListPage | null>("mail:list", cur.accountId, folder, null, "", true).catch(() => null);
+        const cached = await invoke<ListPage | null>("mail:list", cur.accountId, folder, null, "", true, part).catch(() => null);
         if (token !== listToken) return;
         if (cached && cached.items.length) {
             items = cached.items;
@@ -537,7 +581,7 @@ const loadList = async (more: boolean, quiet = false): Promise<void> => {
     }
     root.dataset["loading"] = "true";
     try {
-        const page = await invoke<ListPage>("mail:list", cur.accountId, folder, more ? nextCursor : null, query, false);
+        const page = await invoke<ListPage>("mail:list", cur.accountId, folder, more ? nextCursor : null, query, false, part);
         if (token !== listToken) return;
         items = more ? [...items, ...page.items.filter((m) => !items.some((x) => x.id === m.id))] : page.items;
         nextCursor = page.next;
@@ -604,7 +648,7 @@ const renderItems = (): void => {
     if (!items.length) {
         if (listBusy) rows.push(h("div", {class: "list-note"}, "Loading…"));
         else if (listError) rows.push(h("div", {class: "list-note"}, h("div", null, listError), h("button", {class: "btn", on: {click: () => void loadList(false)}}, "Try again")));
-        else rows.push(h("div", {class: "list-note"}, query ? "No messages match your search." : `${current?.folder ? FOLDER_LABELS[current.folder] : "This folder"} is empty.`));
+        else rows.push(h("div", {class: "list-note"}, query ? "No messages match your search." : `${current?.folder === "inbox" && section !== "primary" ? SECTION_LABELS[section] : current?.folder ? FOLDER_LABELS[current.folder] : "This folder"} is empty.`));
     } else if (listError) {
         rows.push(h("div", {class: "list-more"}, listError));
     } else if (listBusy && (nextCursor || listFromCache)) {
@@ -1008,9 +1052,11 @@ window.addEventListener("resize", reportWebBounds);
 
 // ------------------------------------------------------------------ data from main
 
-const applyCounts = (p: {counts: Record<string, Record<FolderId, FolderCounts>>; web: Record<string, number>}): void => {
+const applyCounts = (p: {counts: Record<string, Record<FolderId, FolderCounts>>; sections: Record<string, SectionDots>; web: Record<string, number>}): void => {
     counts = p.counts ?? {};
+    sections = p.sections ?? {};
     webUnread = p.web ?? {};
+    renderSections();
     renderSidebar();
     updateTitle();
     renderBadge(totalUnread());
@@ -1087,6 +1133,7 @@ void (async () => {
     renderReaderEmpty();
     const [list, c] = await Promise.all([invoke<AccountInfo[]>("accounts:list"), invoke<Parameters<typeof applyCounts>[0]>("mail:counts")]);
     counts = c.counts ?? {};
+    sections = c.sections ?? {};
     webUnread = c.web ?? {};
     applyAccounts(list);
 })();

@@ -375,8 +375,6 @@ kbd {
 .bullet-list li + li { margin-top: 6px; }
 .licence { padding: 0 var(--s-4) var(--s-4); font-size: var(--fs-md); }
 .licence > summary { cursor: pointer; color: var(--c-text); padding: var(--s-2) 0; }
-.advanced { margin-bottom: var(--s-4); }
-.advanced > summary { cursor: pointer; color: var(--c-text); padding: var(--s-2) 0; }
 .licence-text {
     max-height: 320px; overflow: auto; margin: var(--s-2) 0 0; padding: var(--s-3);
     white-space: pre-wrap; font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", monospace; font-size: var(--fs-sm);
@@ -592,8 +590,40 @@ textarea.text-input { height: auto; min-height: 90px; padding: 8px 10px; resize:
 .form-grid { display: grid; grid-template-columns: 1fr 110px 130px; gap: 0 var(--s-2); }
 .form-error { color: var(--c-danger); font-size: var(--fs-md); margin-top: var(--s-2); user-select: text; }
 .form-ok { color: var(--c-success); font-size: var(--fs-md); margin-top: var(--s-2); }
-.steps { margin: 0 0 var(--s-3); padding-left: 20px; font-size: var(--fs-md); color: var(--c-text-weak); }
-.steps li + li { margin-top: 4px; }
+.form-busy { color: var(--c-text-weak); font-size: var(--fs-md); margin-top: var(--s-2); }
+
+/* Add account */
+/* Only the middle scrolls, so the buttons and messages below it stay in view. */
+.modal.add-account { width: min(560px, calc(100vw - 48px)); display: flex; flex-direction: column; overflow: hidden; }
+.add-account .modal-body { overflow: auto; min-height: 0; margin: 0 calc(-1 * var(--s-5)); padding: 2px var(--s-5); }
+.add-head { display: flex; align-items: center; gap: var(--s-2); margin-bottom: var(--s-4); }
+.add-head .modal-title { flex: 1; margin: 0; }
+.modal-body .more p, .add-account .modal-body p { margin: 0 0 var(--s-3); }
+.add-account .modal-actions > .btn:first-child:not(.primary) { margin-right: auto; }
+.add-tabs { display: flex; margin-bottom: var(--s-4); }
+.add-tabs button { flex: 1; }
+.choices { display: grid; gap: var(--s-2); }
+.choices.tiles { grid-template-columns: 1fr 1fr; }
+.choice { display: flex; align-items: center; gap: var(--s-4); padding: var(--s-4); border: 1px solid var(--c-border-weak); border-radius: var(--r-lg); background: transparent; color: var(--c-text); text-align: left; transition: background-color var(--t-fast) var(--ease); }
+.choice:hover { background: var(--c-hover); }
+.choice.tile { padding: var(--s-3); }
+.choice.wide { grid-column: 1 / -1; }
+.choice > span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.choice strong { font-size: var(--fs-md); font-weight: 620; }
+.choice small { font-size: var(--fs-sm); color: var(--c-text-weak); }
+.choice svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--c-text-weak); }
+.choice svg:first-child { width: 26px; height: 26px; color: var(--c-accent); }
+.guide { list-style: none; counter-reset: step; margin: 0 0 var(--s-4); padding: 0; display: grid; gap: var(--s-3); color: var(--c-text); }
+.guide li { counter-increment: step; display: flex; gap: var(--s-3); }
+.guide li::before { content: counter(step); flex: 0 0 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--c-weak); font-size: var(--fs-sm); font-weight: 620; }
+.guide li > div { padding-top: 1px; min-width: 0; }
+.guide .btn { display: flex; margin-top: var(--s-2); }
+.more { margin-bottom: var(--s-3); }
+.more summary { cursor: pointer; margin-bottom: var(--s-2); }
+.field.check { flex-direction: row; align-items: center; gap: var(--s-2); }
+.form-grid.thirds { grid-template-columns: 1fr 1fr 1fr; }
+.client-row { display: flex; align-items: center; gap: var(--s-2); }
+.client-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-row-tools { display: flex; gap: var(--s-1); }
 
 @media (max-width: 900px) {
@@ -631,3 +661,17 @@ textarea.text-input { height: auto; min-height: 90px; padding: 8px 10px; resize:
 .c-foot { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--c-border-weak); background: var(--c-chrome); }
 .c-foot .status { flex: 1; color: var(--c-text-hint); font-size: var(--fs-sm); }
 .drop-hint { position: absolute; inset: 8px; border: 2px dashed var(--c-accent); border-radius: var(--r-lg); display: grid; place-items: center; background: var(--c-accent-softer); color: var(--c-text); font-weight: 600; pointer-events: none; }
+
+/* ---------------------------------------------------------------- Gmail inbox sections */
+
+.sections { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -4px; }
+.sections[hidden] { display: none; }
+.section {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 26px; padding: 0 8px; border: 0; border-radius: var(--r-sm);
+    background: transparent; color: var(--c-text-weak);
+    font-size: var(--fs-sm); font-weight: 520; white-space: nowrap;
+}
+.section:hover { background: var(--c-hover); color: var(--c-text); }
+.section[aria-current="true"] { background: var(--c-accent-soft); color: var(--c-text); font-weight: 620; }
+.section .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); }

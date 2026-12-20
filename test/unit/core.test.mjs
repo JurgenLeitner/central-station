@@ -21,7 +21,7 @@ const {replyData, mailtoData, newMessage} = load("main/compose-data.js");
 const {summaryFromGmail, GmailProvider} = load("main/providers/gmail.js");
 const {MailService} = load("main/mail-service.js");
 const {hasAttachment} = load("main/providers/imap.js");
-const {IMAP_PRESETS} = load("main/providers/presets.js");
+const {IMAP_PRESETS, isPresetLink} = load("main/providers/presets.js");
 const {parseAddressHeader} = load("main/addresses.js");
 const {signInWithGoogle, GOOGLE_TOKEN_URL} = load("main/oauth.js");
 const {unreadFromTitle} = load("main/webaccounts.js");
@@ -79,6 +79,7 @@ test("parseAddressHeader reads Gmail headers", () => {
 
 test("preferences are sanitised and merged", () => {
     const d = defaultPrefs();
+    assert.equal(THEMES[d.appearance.theme].name, "Porcelain");
     assert.equal(d.updates.checkOnStart, true);
     assert.equal(d.reading.remoteImages, "ask");
     const bad = sanitizePrefs({appearance: {uiScale: 99, theme: "nope"}, storage: {allowanceMB: -5}, layout: {expanded: [1, "a"]}});
@@ -318,9 +319,14 @@ test("IMAP presets use encrypted connections", () => {
     for (const p of IMAP_PRESETS) {
         assert.ok(["tls", "starttls"].includes(p.settings.imapSecurity), p.id);
         assert.ok(["tls", "starttls"].includes(p.settings.smtpSecurity), p.id);
-        assert.ok(p.helpUrl === "" || p.helpUrl.startsWith("https://"), p.id);
+        assert.ok(p.steps.length >= 2, `${p.id} has no on-screen steps`);
+        for (const url of [p.helpUrl, p.openUrl]) assert.ok(url === "" || (url.startsWith("https://") && isPresetLink(url)), p.id);
+        assert.equal(p.openUrl === "", p.openLabel === "", p.id);
         assert.ok(!p.domains.some((d) => /outlook|hotmail|live\.com/.test(d)), `${p.id} covers a provider that is not supported`);
     }
+    const domains = IMAP_PRESETS.flatMap((p) => p.domains);
+    assert.equal(new Set(domains).size, domains.length, "a domain belongs to one preset");
+    for (const url of ["", "https://example.com/", "https://login.yahoo.com/other"]) assert.equal(isPresetLink(url), false);
 });
 
 // ------------------------------------------------------------------ Tuta, network, updater
@@ -371,4 +377,60 @@ test("Gmail with an app password is grouped with Gmail and does not save sent ma
     } finally {
         fs.rmSync(dir, {recursive: true, force: true});
     }
+});
+
+test("Gmail API: sections use the category labels and Primary is everything else", async () => {
+    const asked = [];
+    const inbox = [
+        {id: "m3", labels: ["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"]},
+        {id: "m2", labels: ["INBOX", "UNREAD"]},
+        {id: "m1", labels: ["INBOX", "CATEGORY_UPDATES"]},
+    ];
+    const json = (o) => new Response(JSON.stringify(o), {status: 200});
+    const fetcher = async (url) => {
+        if (url === GOOGLE_TOKEN_URL) return json({access_token: "a", expires_in: 3600});
+        const u = new URL(url);
+        const one = /\/messages\/(\w+)$/.exec(u.pathname);
+        if (one) return json({id: one[1], labelIds: inbox.find((m) => m.id === one[1]).labels, internalDate: "1", payload: {headers: []}});
+        const labels = u.searchParams.getAll("labelIds");
+        const q = u.searchParams.get("q") ?? "";
+        asked.push(q);
+        const primary = q.includes("-category:promotions") && q.includes("-category:updates");
+        const hits = inbox.filter((m) => labels.every((l) => m.labels.includes(l)) && (!primary || !m.labels.some((l) => l.startsWith("CATEGORY_"))));
+        return json({messages: hits.slice(0, Number(u.searchParams.get("maxResults"))).map((m) => ({id: m.id}))});
+    };
+    const g = new GmailProvider("acc", () => ({clientId: "id.apps.googleusercontent.com", clientSecret: "secretsecret"}), "refresh", fetcher);
+    const ids = async (...a) => (await g.list("inbox", null, ...a)).items.map((m) => m.id);
+    assert.deepEqual(await ids("", "primary"), ["m2"]);
+    assert.deepEqual(await ids("", "promotions"), ["m3"]);
+    await ids("invoice", "primary");
+    assert.equal(asked.at(-1), "invoice", "a search covers the whole Inbox");
+    assert.deepEqual(await g.sections(), {primaryUnread: 1, others: {promotions: {newest: "m3", unread: true}, updates: {newest: "m1", unread: false}}});
+});
+
+test("only Primary notifies; another section gets a dot until it is opened", async () => {
+    const lists = new Map();
+    const headers = {get: (id, key) => lists.get(`${id}/${key}`) ?? null, put: (id, key, items) => lists.set(`${id}/${key}`, items)};
+    const svc = new MailService({accounts: {get: () => ({id: "a", kind: "gmail"})}, headers});
+    const sale = {id: "9", subject: "Sale", section: "promotions"};
+    const provider = {
+        counts: async () => ({inbox: {unread: 7, total: 9}}),
+        sections: async () => ({primaryUnread: 2, others: {promotions: {newest: "9", unread: true}}}),
+        poll: async () => ({newInbox: [sale]}),
+        list: async () => ({items: [sale], next: null, total: 1, section: "promotions"}),
+    };
+    svc.run = async (_id, fn) => fn(provider);
+    const events = [];
+    svc.on("new-mail", (e) => events.push(e.items.map((m) => m.subject)));
+    await svc.refreshCounts("a");
+    assert.equal(svc.totalUnread(), 2, "the unread number counts Primary only");
+    assert.deepEqual(svc.allSections(), {a: {promotions: true}});
+    await svc.checkNewMail("a");
+    assert.deepEqual(events, []);
+    provider.poll = async () => ({newInbox: [sale, {id: "10", subject: "Hello"}]});
+    await svc.checkNewMail("a");
+    assert.deepEqual(events, [["Hello"]]);
+    await svc.list("a", "inbox", null, "", "promotions");
+    assert.deepEqual(svc.allSections(), {a: {promotions: false}});
+    assert.deepEqual(svc.cachedList("a", "inbox", "promotions").items, [sale]);
 });

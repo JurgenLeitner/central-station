@@ -251,7 +251,7 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     },
 };
 
-export const DEFAULT_LIGHT_THEME: ThemeId = "warm-light";
+export const DEFAULT_LIGHT_THEME: ThemeId = "neutral-light";
 export const DEFAULT_DARK_THEME: ThemeId = "soft-dark";
 
 /** Curated accent presets that harmonise with every theme. */

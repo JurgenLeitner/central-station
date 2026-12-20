@@ -8,6 +8,7 @@ One light desktop window for all your mail: several Gmail accounts, other IMAP m
 
 - **Accounts column**: Gmail accounts at the top, other mail below a line. Drag to reorder, or use Move up / Move down.
 - **Four folders per account**: Inbox, Sent, Drafts and Trash, nothing else.
+- **Gmail sections**: Inbox shows Primary; Promotions, Social, Updates and Forums are one click away above the list.
 - **Three columns**: accounts, message list, preview. Double-click a message to open it in its own window.
 - **Attachments** open in a preview window (PDF, Word, Excel, PowerPoint, images, text, CSV, audio, video, archives), held in memory, never saved unless you choose to.
 - **Full mail**: write, reply, reply all, forward, drafts, attachments, delete, restore, delete forever, empty Trash, search.
@@ -23,7 +24,7 @@ There is no local mailbox. Messages and attachments are fetched when you open th
 ## Getting started
 
 1. Install: [docs/INSTALL.md](docs/INSTALL.md). The Windows installer asks where to install.
-2. Press **Add account** at the bottom of the accounts column.
+2. Press **Add account** at the bottom of the accounts column, choose **Gmail** or **Other mail** and follow the steps on screen.
 3. For Gmail, make an app password on Google's site and paste it in, about a minute per account: [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md).
 
 Most other providers also need an **app password** rather than your normal password. Central Station fills in the server settings for common providers and links to their help page.

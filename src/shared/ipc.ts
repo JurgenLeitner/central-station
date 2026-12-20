@@ -199,8 +199,11 @@ export interface ImapPreset {
     /** Domains this preset applies to. */
     domains: string[];
     settings: Omit<ImapSettings, "username" | "folders">;
-    /** Short hint shown in the form, e.g. "Use an app password". */
-    hint: string;
+    /** What to do, shown as numbered steps; the first one gets the openUrl button. */
+    steps: string[];
+    /** Page where the first step is done, if it has a fixed address. */
+    openUrl: string;
+    openLabel: string;
     helpUrl: string;
 }
 

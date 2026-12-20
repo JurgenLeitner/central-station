@@ -7,13 +7,15 @@ import {ImapFlow, type FetchMessageObject, type ImapFlowOptions, type MessageStr
 import nodemailer from "nodemailer";
 
 import type {ImapSettings} from "../../shared/ipc.js";
-import type {Address, FolderCounts, FolderId, MessageSummary} from "../../shared/mail.js";
+import {OTHER_SECTIONS, type Address, type FolderCounts, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
 import {isGoogleHost} from "./presets.js";
 import {createLogger} from "../logger.js";
-import {AuthError, ProviderError, type MailProvider, type OutgoingMessage, type RawPage} from "./types.js";
+import {AuthError, ProviderError, type MailProvider, type OutgoingMessage, type RawPage, type SectionState} from "./types.js";
 
 const log = createLogger("imap");
 const PAGE_SIZE = 50;
+/** Gmail may move a message between sections without the Inbox changing, so ask again after a while. */
+const SECTION_MAX_AGE = 5 * 60_000;
 
 const TRASH_NAMES = ["Trash", "Deleted Items", "Deleted Messages", "Deleted", "INBOX.Trash", "Bin"];
 const SENT_NAMES = ["Sent", "Sent Items", "Sent Messages", "INBOX.Sent", "Sent Mail"];
@@ -66,6 +68,7 @@ export class ImapProvider implements MailProvider {
     private connecting: Promise<ImapFlow> | null = null;
     private paths: Record<FolderId, string> | null = null;
     private lastUidNext: number | null = null;
+    private sectionCache: {key: string; at: number; uids: Record<OtherSection, number[]>} | null = null;
     private inboxTimer: NodeJS.Timeout | null = null;
     onChange?: (folder: FolderId | null) => void;
 
@@ -232,12 +235,28 @@ export class ImapProvider implements MailProvider {
         }
     }
 
-    async list(folder: FolderId, cursor: string | null, query: string): Promise<RawPage> {
+    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage> {
         return this.withFolder(folder, async (c) => {
             const box = c.mailbox;
             const exists = box ? box.exists : 0;
             const q = query.trim();
             const fetchQuery = {uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true};
+            const filed = section && folder === "inbox" && !q ? await this.sectionUids(c) : null;
+            if (section && filed) {
+                let all: number[];
+                if (section === "primary") {
+                    const found = await c.search({all: true}, {uid: true});
+                    const elsewhere = new Set(OTHER_SECTIONS.flatMap((id) => filed[id]));
+                    all = (Array.isArray(found) ? found : []).filter((uid) => !elsewhere.has(uid)).sort((a, b) => b - a);
+                } else all = filed[section];
+                // The cursor is the last UID shown, so deleting messages meanwhile skips nothing.
+                const rest = cursor && /^\d+$/.test(cursor) ? all.filter((uid) => uid < Number(cursor)) : all;
+                const slice = rest.slice(0, PAGE_SIZE);
+                if (!slice.length) return {items: [], next: null, total: all.length, section};
+                const msgs = await c.fetchAll(slice.join(","), fetchQuery, {uid: true});
+                msgs.sort((a, b) => b.uid - a.uid);
+                return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: rest.length > PAGE_SIZE ? String(slice[slice.length - 1]) : null, total: all.length, section};
+            }
             if (!q) {
                 const end = cursor && /^\d+$/.test(cursor) ? Math.min(Number(cursor), exists) : exists;
                 if (end < 1) return {items: [], next: null, total: exists};
@@ -254,6 +273,47 @@ export class ImapProvider implements MailProvider {
             const msgs = await c.fetchAll(slice.join(","), fetchQuery, {uid: true});
             msgs.sort((a, b) => b.uid - a.uid);
             return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: offset + PAGE_SIZE < uids.length ? String(offset + PAGE_SIZE) : null, total: uids.length};
+        });
+    }
+
+    /**
+     * Which Inbox messages Gmail filed outside Primary. Gmail has no folders for its sections, so this
+     * uses its own search (X-GM-RAW). Kept in memory and asked again only when the Inbox changed.
+     * Call with the Inbox selected. Null: no sections here, or Gmail refused the search.
+     */
+    private async sectionUids(c: ImapFlow): Promise<Record<OtherSection, number[]> | null> {
+        if (!c.capabilities.has("X-GM-EXT-1")) return null;
+        const s = await c.status("INBOX", {uidNext: true, messages: true});
+        const key = s ? `${s.uidNext}/${s.messages}` : "";
+        const hit = this.sectionCache;
+        if (hit && hit.key === key && Date.now() - hit.at < SECTION_MAX_AGE) return hit.uids;
+        const uids = {} as Record<OtherSection, number[]>;
+        for (const id of OTHER_SECTIONS) {
+            const found = await c.search({gmraw: `category:${id}`}, {uid: true}).catch(() => false as const);
+            if (!Array.isArray(found)) {
+                log.info("inbox sections are not available; showing the whole inbox");
+                return null;
+            }
+            uids[id] = found.sort((a, b) => b - a);
+        }
+        this.sectionCache = {key, at: Date.now(), uids};
+        return uids;
+    }
+
+    async sections(): Promise<SectionState | null> {
+        return this.withFolder("inbox", async (c) => {
+            const uids = await this.sectionUids(c);
+            if (!uids) return null;
+            const found = await c.search({seen: false}, {uid: true});
+            const unseen = new Set(Array.isArray(found) ? found : []);
+            const primary = new Set(unseen);
+            const others: SectionState["others"] = {};
+            for (const id of OTHER_SECTIONS) {
+                for (const uid of uids[id]) primary.delete(uid);
+                const newest = uids[id][0];
+                if (newest !== undefined) others[id] = {newest: String(newest), unread: unseen.has(newest)};
+            }
+            return {primaryUnread: primary.size, others};
         });
     }
 
@@ -364,7 +424,15 @@ export class ImapProvider implements MailProvider {
         if (prev === null || next === null || next <= prev) return {newInbox: []};
         return this.withFolder("inbox", async (cc) => {
             const msgs = await cc.fetchAll(`${prev}:*`, {uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true}, {uid: true});
-            return {newInbox: msgs.filter((m) => m.uid >= prev && !m.flags?.has("\\Seen")).slice(-20).map((m) => summaryFromImap(m, this.accountId, "inbox"))};
+            const uids = await this.sectionUids(cc);
+            const sectionOf = (uid: number) => (uids ? OTHER_SECTIONS.find((id) => uids[id].includes(uid)) : undefined);
+            const fresh = msgs.filter((m) => m.uid >= prev && !m.flags?.has("\\Seen")).slice(-20);
+            return {
+                newInbox: fresh.map((m) => {
+                    const section = sectionOf(m.uid);
+                    return {...summaryFromImap(m, this.accountId, "inbox"), ...(section ? {section} : {})};
+                }),
+            };
         });
     }
 

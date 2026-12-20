@@ -1,16 +1,15 @@
 /** Settings panel (shown in place of the mail columns). */
 
-import type {AddImapRequest, AppInfo, GoogleClientInfo, ImapPreset, ImapSettings, SettingsSection, ShortcutKind, ShortcutStatus, StorageClearKind, StorageReport} from "../shared/ipc.js";
-import {isEmail, type AccountInfo} from "../shared/mail.js";
+import type {AppInfo, SettingsSection, ShortcutKind, ShortcutStatus, StorageClearKind, StorageReport} from "../shared/ipc.js";
+import type {AccountInfo} from "../shared/mail.js";
 import {HEADER_CACHE_PRESETS_MB, STORAGE_ALLOWANCE_PRESETS_MB, SYNC_INTERVALS, type Prefs} from "../shared/prefs.js";
 import {ACCENT_PRESETS, THEMES, THEME_IDS, type ThemeId} from "../shared/themes.js";
 import {platformKeys} from "../shared/keys.js";
-import {action, errorText, formatBytes, h, icon, invoke, modal, promptText} from "./dom.js";
+import {action, errorText, formatBytes, h, icon, invoke, modal} from "./dom.js";
+import {AddAccountPanel, gmailSteps} from "./add-account.js";
 import type {IconName} from "./icons.js";
 
 const REPO_URL = "https://github.com/JurgenLeitner/central-station";
-const GOOGLE_GUIDE_URL = `${REPO_URL}/blob/main/docs/GOOGLE_SETUP.md#advanced-google-sign-in`;
-const APP_PASSWORDS_URL = "https://myaccount.google.com/apppasswords";
 
 const SECTIONS: Array<{id: SettingsSection; label: string; icon: IconName}> = [
     {id: "accounts", label: "Accounts", icon: "user"},
@@ -38,8 +37,10 @@ export class SettingsPanel {
     private shortcuts: ShortcutStatus | null = null;
     private shortcutError: string | null = null;
     private accounts: AccountInfo[] = [];
-    private google: GoogleClientInfo = {configured: false, clientId: ""};
-    private presets: ImapPreset[] = [];
+    private readonly adder = new AddAccountPanel(async () => {
+        this.onAccountsChanged?.();
+        await this.refresh();
+    });
     /** Called after an account was added so the mail view can select it. */
     onAccountsChanged: (() => void) | null = null;
 
@@ -53,11 +54,10 @@ export class SettingsPanel {
     }
 
     private async load(): Promise<void> {
-        [this.prefs, this.info, this.accounts, this.google] = await Promise.all([
+        [this.prefs, this.info, this.accounts] = await Promise.all([
             invoke<Prefs>("prefs:get"),
             invoke<AppInfo>("app:info"),
             invoke<AccountInfo[]>("accounts:list"),
-            invoke<GoogleClientInfo>("google:get-client"),
         ]);
     }
 
@@ -196,13 +196,7 @@ export class SettingsPanel {
         };
         return [
             ...this.header("Accounts", "Gmail accounts sit at the top of the accounts column, other mail below the line. Drag accounts in the column, or use the arrows here, to change the order. Your mail stays on the provider's servers."),
-            h(
-                "div",
-                {style: {display: "flex", gap: "8px", "margin-bottom": "24px"}},
-                h("button", {class: "btn primary", on: {click: () => void this.addGmail()}}, icon("plus"), "Add Gmail"),
-                h("button", {class: "btn", on: {click: () => void this.addImap()}}, icon("plus"), "Add other mail (IMAP)"),
-                h("button", {class: "btn", on: {click: () => void this.addTuta()}}, icon("globe"), "Add Tuta"),
-            ),
+            h("div", {style: {"margin-bottom": "24px"}}, h("button", {class: "btn primary", on: {click: () => this.addAccount()}}, icon("plus"), "Add account")),
             gmail.length ? this.group("Gmail", ...gmail.map((a) => rowFor(a, gmail))) : h("span"),
             others.length ? this.group("Other mail", ...others.map((a) => rowFor(a, others))) : h("span"),
             this.group(
@@ -211,45 +205,6 @@ export class SettingsPanel {
                     "Check every",
                     "How often Central Station asks your accounts for new mail while it is running. IMAP accounts are also told about new mail straight away where the server supports it.",
                     this.segmented("sync", SYNC_INTERVALS.map((m) => [m, `${m} min`] as [number, string]), this.prefs.sync.intervalMinutes, (v) => void this.set({sync: {intervalMinutes: v}})),
-                ),
-            ),
-            h(
-                "details",
-                {class: "advanced", open: this.google.configured},
-                h("summary", null, "Advanced"),
-                this.group(
-                    "Gmail through Google sign-in",
-                    this.row(
-                        "Your Google Cloud client",
-                        this.google.configured
-                            ? `Configured: ${this.google.clientId}. Used by Gmail accounts added with Google sign-in. Stored encrypted on this computer.`
-                            : "Only for signing in with Google instead of an app password. Needs a free OAuth client from your own Google Cloud project.",
-                        h(
-                            "div",
-                            {class: "row-control"},
-                            h("button", {class: "btn", on: {click: () => void this.googleSetup()}}, this.google.configured ? "Change" : "Set up"),
-                            this.google.configured
-                                ? h(
-                                      "button",
-                                      {
-                                          class: "btn ghost",
-                                          on: {
-                                              click: () =>
-                                                  void modal("Remove Google client?", "Gmail accounts added with Google sign-in will stop syncing until you add a client again.", [
-                                                      {label: "Cancel", value: "no"},
-                                                      {label: "Remove", value: "yes", danger: true},
-                                                  ]).then(async (r) => {
-                                                      if (r === "yes") await invoke("google:set-client", "", "").then(() => this.refresh());
-                                                  }),
-                                          },
-                                      },
-                                      "Remove",
-                                  )
-                                : null,
-                        ),
-                    ),
-                    this.row("Add a Gmail account this way", "Opens Google's sign-in page in your browser.", h("button", {class: "btn", on: {click: () => void this.addGmailOAuth()}}, icon("plus"), "Add with Google sign-in")),
-                    this.row("Step-by-step guide", "How to create the Google Cloud project and client.", h("button", {class: "btn ghost", on: {click: () => void invoke("app:open-link", GOOGLE_GUIDE_URL)}}, icon("external"), "Open guide")),
                 ),
             ),
             this.info.encryption === "unavailable"
@@ -313,7 +268,7 @@ export class SettingsPanel {
             } else if (a.kind === "imap") {
                 const pw = h("input", {class: "text-input wide", type: "password", autocomplete: "off"}) as HTMLInputElement;
                 pw.addEventListener("keydown", (e) => e.key === "Enter" && (pw.closest(".modal")?.querySelector(".btn.primary") as HTMLElement | null)?.click());
-                const r = await modal(`Sign in to ${a.email}`, h("div", null, a.gmail ? this.appPasswordHelp() : null, h("label", {class: "field"}, h("span", null, a.gmail ? "App password" : "Password or app password"), pw)), [
+                const r = await modal(`Sign in to ${a.email}`, h("div", null, a.gmail ? gmailSteps() : null, h("label", {class: "field"}, h("span", null, a.gmail ? "App password" : "Password or app password"), pw)), [
                     {label: "Cancel", value: "cancel"},
                     {label: "Sign in", value: "ok", primary: true},
                 ]);
@@ -333,296 +288,9 @@ export class SettingsPanel {
         return () => overlay.remove();
     }
 
-    /** Entry point from the accounts column's "Add account" button. */
-    async addAccountFlow(): Promise<void> {
-        const r = await modal(
-            "Add an account",
-            h(
-                "div",
-                null,
-                h("p", null, "Gmail connects with an app password that you make on Google's site. Other providers such as Yahoo, iCloud, GMX, Fastmail or your own domain connect over IMAP, usually with an app password. Tuta opens its own web app inside Central Station."),
-            ),
-            [
-                {label: "Cancel", value: "cancel"},
-                {label: "Tuta", value: "tuta"},
-                {label: "Other mail (IMAP)", value: "imap"},
-                {label: "Gmail", value: "gmail", primary: true},
-            ],
-        );
-        if (!this.prefs) await this.load();
-        if (r === "gmail") await this.addGmail();
-        else if (r === "imap") await this.addImap();
-        else if (r === "tuta") await this.addTuta();
-    }
-
-    private async googleSetup(): Promise<boolean> {
-        const id = h("input", {class: "text-input", value: this.google.clientId, placeholder: "1234567890-abc.apps.googleusercontent.com", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
-        const secret = h("input", {class: "text-input", type: "password", placeholder: "GOCSPX-…", autocomplete: "off"}) as HTMLInputElement;
-        const err = h("div", {class: "form-error", hidden: true});
-        const body = h(
-            "div",
-            null,
-            h("p", null, "You only need this to sign in with Google instead of an app password. The OAuth client belongs to you, so no one else is involved. Do this once:"),
-            h(
-                "ol",
-                {class: "steps"},
-                h("li", null, "Create a project in Google Cloud Console and enable the Gmail API."),
-                h("li", null, "Set up the OAuth consent screen as External, add yourself as a user and publish it (In production) so sign-ins do not expire after 7 days."),
-                h("li", null, "Create an OAuth client ID of type Desktop app and paste its ID and secret below."),
-            ),
-            h(
-                "div",
-                {style: {display: "flex", gap: "8px", "margin-bottom": "12px"}},
-                h("button", {class: "btn", on: {click: () => void action("open-google-console")}}, icon("external"), "Open Google Cloud Console"),
-                h("button", {class: "btn ghost", on: {click: () => void invoke("app:open-link", GOOGLE_GUIDE_URL)}}, "Detailed guide"),
-            ),
-            h("label", {class: "field"}, h("span", null, "Client ID"), id),
-            h("label", {class: "field"}, h("span", null, "Client secret"), secret),
-            err,
-        );
-        for (;;) {
-            const r = await modal("Google set-up", body, [
-                {label: "Cancel", value: "cancel"},
-                {label: "Save", value: "ok", primary: true},
-            ]);
-            if (r !== "ok") return false;
-            try {
-                await invoke("google:set-client", id.value, secret.value);
-                this.google = await invoke<GoogleClientInfo>("google:get-client");
-                this.renderPage(true);
-                return true;
-            } catch (e) {
-                err.textContent = errorText(e);
-                err.hidden = false;
-            }
-        }
-    }
-
-    private appPasswordHelp(): HTMLElement {
-        return h(
-            "div",
-            null,
-            h(
-                "ol",
-                {class: "steps"},
-                h("li", null, "Open Google's app passwords page and sign in. 2-Step Verification must be on."),
-                h("li", null, "Type a name such as Central Station and press Create."),
-                h("li", null, "Copy the 16 letters Google shows and paste them below."),
-            ),
-            h("div", {style: {"margin-bottom": "12px"}}, h("button", {class: "btn", type: "button", on: {click: () => void invoke("app:open-link", APP_PASSWORDS_URL)}}, icon("external"), "Open app passwords")),
-        );
-    }
-
-    /** The normal way to add Gmail: address and app password, everything else is filled in. */
-    private async addGmail(): Promise<void> {
-        if (!this.presets.length) this.presets = await invoke<ImapPreset[]>("accounts:presets");
-        const preset = this.presets.find((p) => p.id === "gmail")!;
-        const email = h("input", {class: "text-input", type: "email", placeholder: "you@gmail.com", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
-        const name = h("input", {class: "text-input", placeholder: "Your name as recipients see it"}) as HTMLInputElement;
-        const password = h("input", {class: "text-input", type: "password", placeholder: "16 letters", autocomplete: "off"}) as HTMLInputElement;
-        const err = h("div", {class: "form-error", hidden: true});
-        const fail = (text: string) => {
-            err.textContent = text;
-            err.hidden = false;
-        };
-        const body = h(
-            "div",
-            null,
-            this.appPasswordHelp(),
-            h("label", {class: "field"}, h("span", null, "Gmail address"), email),
-            h("label", {class: "field"}, h("span", null, "Your name"), name),
-            h("label", {class: "field"}, h("span", null, "App password"), password),
-            err,
-        );
-        for (;;) {
-            const r = await modal("Add Gmail", body, [
-                {label: "Cancel", value: "cancel"},
-                {label: "Add account", value: "ok", primary: true},
-            ]);
-            if (r !== "ok") return;
-            const address = email.value.trim();
-            if (!isEmail(address)) {
-                fail("Enter a valid e-mail address.");
-                continue;
-            }
-            if (password.value.replace(/\s/g, "").length !== 16) {
-                fail("An app password has 16 letters. Your normal Google password does not work here.");
-                continue;
-            }
-            const close = this.waitDialog("Connecting…", `Checking ${address} with Google.`);
-            try {
-                const req: AddImapRequest = {email: address, name: name.value.trim(), password: password.value, settings: {...preset.settings, username: address, folders: {sent: "", drafts: "", trash: ""}}};
-                await invoke<AccountInfo>("accounts:add-imap", req);
-                close();
-                this.onAccountsChanged?.();
-                await this.refresh();
-                return;
-            } catch (e) {
-                close();
-                fail(errorText(e));
-            }
-        }
-    }
-
-    /** Advanced: Gmail API with the user's own Google Cloud client. */
-    private async addGmailOAuth(): Promise<void> {
-        this.google = await invoke<GoogleClientInfo>("google:get-client");
-        if (!this.google.configured && !(await this.googleSetup())) return;
-        const close = this.waitDialog("Continue in your browser", "Choose the Gmail account in the browser window that just opened and allow access. Central Station gets a sign-in for this computer only; your password never passes through it.");
-        try {
-            await invoke<AccountInfo>("accounts:add-gmail");
-            close();
-            this.onAccountsChanged?.();
-        } catch (e) {
-            close();
-            await modal("Gmail sign-in did not finish", errorText(e), [{label: "OK", value: "ok", primary: true}]);
-        }
-        await this.refresh();
-    }
-
-    private async addTuta(): Promise<void> {
-        const label = await promptText("Add Tuta", "Name in the accounts column (you sign in on the next screen)", "Tuta");
-        if (label === null) return;
-        try {
-            await invoke<AccountInfo>("accounts:add-web", label.trim() || "Tuta");
-            this.onAccountsChanged?.();
-            await action("close-settings");
-        } catch (e) {
-            await modal("Could not add Tuta", errorText(e), [{label: "OK", value: "ok", primary: true}]);
-        }
-    }
-
-    private async addImap(): Promise<void> {
-        if (!this.presets.length) this.presets = await invoke<ImapPreset[]>("accounts:presets");
-        const email = h("input", {class: "text-input", type: "email", placeholder: "you@example.com", autocomplete: "off", spellcheck: false}) as HTMLInputElement;
-        const name = h("input", {class: "text-input", placeholder: "Your name as recipients see it"}) as HTMLInputElement;
-        const password = h("input", {class: "text-input", type: "password", autocomplete: "off"}) as HTMLInputElement;
-        const hint = h("div", {class: "row-desc", hidden: true});
-        const sec = (value: "tls" | "starttls") => {
-            const s = h("select", {class: "text-input"}, h("option", {value: "tls"}, "SSL/TLS"), h("option", {value: "starttls"}, "STARTTLS")) as HTMLSelectElement;
-            s.value = value;
-            return s;
-        };
-        const imapHost = h("input", {class: "text-input", placeholder: "imap.example.com", spellcheck: false}) as HTMLInputElement;
-        const imapPort = h("input", {class: "text-input", type: "number", value: "993"}) as HTMLInputElement;
-        const imapSec = sec("tls");
-        const smtpHost = h("input", {class: "text-input", placeholder: "smtp.example.com", spellcheck: false}) as HTMLInputElement;
-        const smtpPort = h("input", {class: "text-input", type: "number", value: "465"}) as HTMLInputElement;
-        const smtpSec = sec("tls");
-        const username = h("input", {class: "text-input", placeholder: "Usually your full address", spellcheck: false}) as HTMLInputElement;
-        const saveSent = h("input", {type: "checkbox", checked: true}) as HTMLInputElement;
-        const fSent = h("input", {class: "text-input", placeholder: "Automatic"}) as HTMLInputElement;
-        const fDrafts = h("input", {class: "text-input", placeholder: "Automatic"}) as HTMLInputElement;
-        const fTrash = h("input", {class: "text-input", placeholder: "Automatic"}) as HTMLInputElement;
-        const status = h("div", {hidden: true});
-        let userTouched = false;
-        let helpUrl = "";
-        username.addEventListener("input", () => (userTouched = true));
-        const applyPreset = () => {
-            const domain = email.value.trim().toLowerCase().split("@")[1] ?? "";
-            if (!userTouched) username.value = email.value.trim();
-            const p = this.presets.find((x) => x.domains.includes(domain));
-            if (!p) {
-                hint.hidden = true;
-                helpUrl = "";
-                if (domain && !imapHost.value) {
-                    imapHost.value = `imap.${domain}`;
-                    smtpHost.value = `smtp.${domain}`;
-                }
-                return;
-            }
-            imapHost.value = p.settings.imapHost;
-            imapPort.value = String(p.settings.imapPort);
-            imapSec.value = p.settings.imapSecurity;
-            smtpHost.value = p.settings.smtpHost;
-            smtpPort.value = String(p.settings.smtpPort);
-            smtpSec.value = p.settings.smtpSecurity;
-            saveSent.checked = p.settings.saveSent;
-            helpUrl = p.helpUrl;
-            hint.replaceChildren(`${p.name}: ${p.hint} `, p.helpUrl ? h("button", {class: "btn ghost", style: {height: "22px", padding: "0 6px"}, on: {click: () => void invoke("app:open-link", helpUrl)}}, "How?") : "");
-            hint.hidden = false;
-        };
-        email.addEventListener("change", applyPreset);
-        email.addEventListener("blur", applyPreset);
-        const settings = (): ImapSettings => ({
-            imapHost: imapHost.value.trim(),
-            imapPort: Number(imapPort.value) || 993,
-            imapSecurity: imapSec.value as "tls" | "starttls",
-            smtpHost: smtpHost.value.trim(),
-            smtpPort: Number(smtpPort.value) || 465,
-            smtpSecurity: smtpSec.value as "tls" | "starttls",
-            username: username.value.trim() || email.value.trim(),
-            saveSent: saveSent.checked,
-            folders: {sent: fSent.value.trim(), drafts: fDrafts.value.trim(), trash: fTrash.value.trim()},
-        });
-        const request = (): AddImapRequest | null => {
-            if (!isEmail(email.value)) {
-                showStatus("Enter a valid e-mail address.", true);
-                return null;
-            }
-            if (!password.value) {
-                showStatus("Enter the password or app password.", true);
-                return null;
-            }
-            return {email: email.value.trim(), name: name.value.trim(), password: password.value, settings: settings()};
-        };
-        const showStatus = (text: string, error: boolean) => {
-            status.className = error ? "form-error" : "form-ok";
-            status.textContent = text;
-            status.hidden = false;
-        };
-        const test = h("button", {class: "btn"}, "Test connection") as HTMLButtonElement;
-        test.addEventListener("click", () => {
-            const req = request();
-            if (!req) return;
-            test.disabled = true;
-            showStatus("Testing…", false);
-            void invoke("accounts:test-imap", req)
-                .then(() => showStatus("Connected to both servers.", false))
-                .catch((e) => showStatus(errorText(e), true))
-                .finally(() => (test.disabled = false));
-        });
-        const advanced = h(
-            "details",
-            null,
-            h("summary", {style: {cursor: "pointer", "margin-bottom": "8px"}}, "Server settings"),
-            h("div", {class: "form-grid"}, h("label", {class: "field"}, h("span", null, "Incoming (IMAP) server"), imapHost), h("label", {class: "field"}, h("span", null, "Port"), imapPort), h("label", {class: "field"}, h("span", null, "Security"), imapSec)),
-            h("div", {class: "form-grid"}, h("label", {class: "field"}, h("span", null, "Outgoing (SMTP) server"), smtpHost), h("label", {class: "field"}, h("span", null, "Port"), smtpPort), h("label", {class: "field"}, h("span", null, "Security"), smtpSec)),
-            h("label", {class: "field"}, h("span", null, "User name"), username),
-            h("label", {class: "field", style: {"flex-direction": "row", "align-items": "center", gap: "8px"}}, saveSent, h("span", null, "Save a copy of sent mail in the Sent folder (turn off if the server does it itself)")),
-            h("div", {class: "form-grid", style: {"grid-template-columns": "1fr 1fr 1fr"}}, h("label", {class: "field"}, h("span", null, "Sent folder"), fSent), h("label", {class: "field"}, h("span", null, "Drafts folder"), fDrafts), h("label", {class: "field"}, h("span", null, "Trash folder"), fTrash)),
-        );
-        const body = h(
-            "div",
-            null,
-            h("label", {class: "field"}, h("span", null, "E-mail address"), email),
-            hint,
-            h("label", {class: "field"}, h("span", null, "Your name"), name),
-            h("label", {class: "field"}, h("span", null, "Password or app password"), password),
-            advanced,
-            h("div", {style: {"margin-top": "8px"}}, test),
-            status,
-        );
-        for (;;) {
-            const r = await modal("Add other mail (IMAP)", body, [
-                {label: "Cancel", value: "cancel"},
-                {label: "Add account", value: "ok", primary: true},
-            ]);
-            if (r !== "ok") return;
-            const req = request();
-            if (!req) continue;
-            const close = this.waitDialog("Connecting…", `Checking ${req.email} with its servers.`);
-            try {
-                await invoke<AccountInfo>("accounts:add-imap", req);
-                close();
-                this.onAccountsChanged?.();
-                await this.refresh();
-                return;
-            } catch (e) {
-                close();
-                showStatus(errorText(e), true);
-            }
-        }
+    /** Entry point for every "Add account" button. */
+    addAccount(): void {
+        void this.adder.open();
     }
 
     // ------------------------------------------------------------------ appearance

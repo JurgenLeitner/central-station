@@ -2,10 +2,10 @@
 
 Gmail connects with an **app password**: a separate 16-letter password that you make on Google's site for Central Station only. It takes about a minute per account and works for gmail.com and Google Workspace addresses (if the organisation allows it).
 
-1. In Central Station choose **Add account > Gmail** (or Settings > Accounts > **Add Gmail**).
+1. In Central Station choose **Add account > Gmail**. The steps below are also shown there.
 2. Press **Open app passwords**, or go to [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), and sign in with the Gmail account you want to add.
 3. Type a name such as "Central Station" and press **Create**. Google shows 16 letters, once.
-4. Enter your Gmail address, your name and those 16 letters in Central Station, with or without the spaces, and press **Add account**.
+4. Enter your Gmail address, your name and those 16 letters in Central Station, with or without the spaces, and press **Connect**.
 
 The servers and folders are set automatically. Repeat this for each Gmail account; there is no limit on the number of accounts.
 
@@ -46,11 +46,11 @@ Open **Google Auth Platform** (APIs & Services > OAuth consent screen leads ther
 2. Application type: **Desktop app**. Name it anything.
 3. Copy the **Client ID** and **Client secret**.
 
-In Central Station: Settings > Accounts > **Advanced** > **Set up** > paste both > Save. They are stored encrypted on your computer.
+In Central Station: **Add account > Gmail > Advanced (Google sign-in)** and paste both. They are stored encrypted on your computer. You can change or remove them in the same place.
 
 ### 4. Add the account
 
-Settings > Accounts > Advanced > **Add with Google sign-in**. Your browser opens Google's sign-in page; choose the account and allow access. On first sign-in Google shows a "Google hasn't verified this app" screen: choose **Advanced > Go to Central Station (unsafe)**. It is your own app. An account already added with an app password must be removed first.
+Press **Continue with Google**. Your browser opens Google's sign-in page; choose the account and allow access. On first sign-in Google shows a "Google hasn't verified this app" screen: choose **Advanced > Go to Central Station (unsafe)**. It is your own app. An account already added with an app password must be removed first.
 
 ### 5. Keep sign-ins from expiring
 

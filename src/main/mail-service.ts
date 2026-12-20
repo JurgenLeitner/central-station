@@ -7,7 +7,7 @@
 import {EventEmitter} from "node:events";
 
 import type {AddImapRequest, ImapSettings} from "../shared/ipc.js";
-import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
+import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary, OTHER_SECTIONS, type SectionDots, type SectionId} from "../shared/mail.js";
 import {AccountStore, newAccountId, sanitizeImapSettings, type AccountRecord, isGmailAccount} from "./accounts.js";
 import {HeaderCache, MessageCache} from "./cache.js";
 import {createLogger} from "./logger.js";
@@ -16,7 +16,7 @@ import {revokeToken, signInWithGoogle} from "./oauth.js";
 import {GmailProvider} from "./providers/gmail.js";
 import {isGoogleHost} from "./providers/presets.js";
 import {ImapProvider} from "./providers/imap.js";
-import {AuthError, type Fetcher, type MailProvider} from "./providers/types.js";
+import {AuthError, type Fetcher, type MailProvider, type SectionState} from "./providers/types.js";
 import {MailPages, renderBody, type BodyTheme} from "./render.js";
 import type {Vault} from "./vault.js";
 
@@ -48,6 +48,7 @@ export class MailService extends EventEmitter {
     private readonly providers = new Map<string, MailProvider>();
     private readonly status = new Map<string, {status: AccountInfo["status"]; detail: string}>();
     private readonly counts = new Map<string, Counts>();
+    private readonly sections = new Map<string, SectionState>();
     /** In-memory only: secrets entered this session when the OS key store is unavailable. */
     private readonly sessionSecrets = new Map<string, string>();
     readonly pages = new MailPages();
@@ -97,6 +98,20 @@ export class MailService extends EventEmitter {
 
     allCounts(): Record<string, Counts> {
         return Object.fromEntries(this.counts);
+    }
+
+    /** Accounts with inbox sections: which ones hold mail, and whether the newest is unread and not yet listed here. */
+    allSections(): Record<string, SectionDots> {
+        const out: Record<string, SectionDots> = {};
+        for (const [id, state] of this.sections) {
+            const dots: SectionDots = {};
+            for (const s of OTHER_SECTIONS) {
+                const o = state.others[s];
+                if (o) dots[s] = o.unread && !this.deps.headers.get(id, `inbox:${s}`)?.some((m) => m.id === o.newest);
+            }
+            out[id] = dots;
+        }
+        return out;
     }
 
     totalUnread(): number {
@@ -177,6 +192,11 @@ export class MailService extends EventEmitter {
     async refreshCounts(id: string): Promise<void> {
         try {
             const c = await this.run(id, (p) => p.counts());
+            const s = await this.run(id, (p) => p.sections());
+            if (s) {
+                this.sections.set(id, s);
+                c.inbox.unread = s.primaryUnread;
+            } else this.sections.delete(id);
             this.counts.set(id, c);
             this.emit("counts");
         } catch {
@@ -187,7 +207,9 @@ export class MailService extends EventEmitter {
     private async checkNewMail(id: string): Promise<void> {
         const {newInbox} = await this.run(id, (p) => p.poll());
         if (!newInbox.length) return;
-        this.emit("new-mail", {accountId: id, items: newInbox} satisfies NewMail);
+        // Only Primary raises a notification; other sections just get a dot.
+        const items = newInbox.filter((m) => !m.section);
+        if (items.length) this.emit("new-mail", {accountId: id, items} satisfies NewMail);
         this.emit("changed", {accountId: id, folder: "inbox"});
     }
 
@@ -296,6 +318,7 @@ export class MailService extends EventEmitter {
         this.deps.headers.removeAccount(id);
         this.messages.dropAccount(id);
         this.counts.delete(id);
+        this.sections.delete(id);
         this.status.delete(id);
         this.deps.accounts.remove(id);
         this.emit("accounts");
@@ -309,14 +332,23 @@ export class MailService extends EventEmitter {
 
     // ------------------------------------------------------------- reading
 
-    cachedList(accountId: string, folder: FolderId): ListPage | null {
-        const items = this.deps.headers.get(accountId, folder);
+    cachedList(accountId: string, folder: FolderId, section?: SectionId): ListPage | null {
+        let items = section ? this.deps.headers.get(accountId, `inbox:${section}`) : this.deps.headers.get(accountId, folder);
+        if (!items && section === "primary") {
+            // Servers without sections keep one Inbox list. For Gmail that list would show every section.
+            const a = this.deps.accounts.get(accountId);
+            if (a && !isGmailAccount(a)) items = this.deps.headers.get(accountId, "inbox");
+        }
         return items ? {items, next: null, total: null, fromCache: true} : null;
     }
 
-    async list(accountId: string, folder: FolderId, cursor: string | null, query: string): Promise<ListPage> {
-        const page = await this.run(accountId, (p) => p.list(folder, cursor, query));
-        if (!cursor && !query.trim()) this.deps.headers.put(accountId, folder, page.items);
+    async list(accountId: string, folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<ListPage> {
+        const page = await this.run(accountId, (p) => p.list(folder, cursor, query, section));
+        if (!cursor && !query.trim()) {
+            this.deps.headers.put(accountId, page.section ? `inbox:${page.section}` : folder, page.items);
+            // The section has been looked at: its dot goes out.
+            if (page.section && page.section !== "primary") this.emit("counts");
+        }
         return {...page, fromCache: false};
     }
 

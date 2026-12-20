@@ -13,7 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type {FolderId, MessageSummary} from "../shared/mail.js";
+import type {FolderId, MessageSummary, SectionId} from "../shared/mail.js";
 import {createLogger} from "./logger.js";
 import type {ParsedMessage} from "./mime.js";
 import {encryptionAvailable, openText, sealText} from "./vault.js";
@@ -25,7 +25,9 @@ interface FolderEntry {
     items: MessageSummary[];
     savedAt: number;
 }
-type AccountCache = Partial<Record<FolderId, FolderEntry>>;
+/** A folder, or one Gmail section of the Inbox. */
+export type ListKey = FolderId | `inbox:${SectionId}`;
+type AccountCache = Partial<Record<ListKey, FolderEntry>>;
 
 export class HeaderCache {
     private readonly dir: string;
@@ -60,11 +62,11 @@ export class HeaderCache {
         return data;
     }
 
-    get(accountId: string, folder: FolderId): MessageSummary[] | null {
+    get(accountId: string, folder: ListKey): MessageSummary[] | null {
         return this.load(accountId)[folder]?.items ?? null;
     }
 
-    put(accountId: string, folder: FolderId, items: MessageSummary[]): void {
+    put(accountId: string, folder: ListKey, items: MessageSummary[]): void {
         const data = this.load(accountId);
         data[folder] = {items: items.slice(0, 60), savedAt: Date.now()};
         this.dirty.add(accountId);
@@ -73,10 +75,11 @@ export class HeaderCache {
 
     /** Update flags of cached items (read/unread) or drop items (moved/deleted). */
     patch(accountId: string, folder: FolderId, ids: string[], change: {unread?: boolean; remove?: boolean}): void {
-        const entry = this.load(accountId)[folder];
-        if (!entry) return;
+        const data = this.load(accountId);
         const set = new Set(ids);
-        entry.items = change.remove ? entry.items.filter((m) => !set.has(m.id)) : entry.items.map((m) => (set.has(m.id) && change.unread !== undefined ? {...m, unread: change.unread} : m));
+        const entries = (Object.keys(data) as ListKey[]).filter((k) => k === folder || k.startsWith(`${folder}:`)).map((k) => data[k]!);
+        if (!entries.length) return;
+        for (const entry of entries) entry.items = change.remove ? entry.items.filter((m) => !set.has(m.id)) : entry.items.map((m) => (set.has(m.id) && change.unread !== undefined ? {...m, unread: change.unread} : m));
         this.dirty.add(accountId);
         this.scheduleSave();
     }
@@ -129,11 +132,11 @@ export class HeaderCache {
         const budget = this.budgetBytes();
         let total = this.size();
         if (total <= budget) return;
-        const entries: Array<{account: string; folder: FolderId; savedAt: number}> = [];
+        const entries: Array<{account: string; folder: ListKey; savedAt: number}> = [];
         for (const f of fs.readdirSync(this.dir)) {
             const id = f.replace(/\.bin$/, "");
             const data = this.load(id);
-            for (const [folder, e] of Object.entries(data)) if (e) entries.push({account: id, folder: folder as FolderId, savedAt: e.savedAt});
+            for (const [folder, e] of Object.entries(data)) if (e) entries.push({account: id, folder: folder as ListKey, savedAt: e.savedAt});
         }
         entries.sort((a, b) => a.savedAt - b.savedAt);
         for (const e of entries) {

@@ -107,7 +107,7 @@ export const SYNC_INTERVALS = [1, 2, 5, 15] as const;
 export const defaultPrefs = (): Prefs => ({
     version: 1,
     appearance: {
-        theme: "system",
+        theme: DEFAULT_LIGHT_THEME,
         lightTheme: DEFAULT_LIGHT_THEME,
         darkTheme: DEFAULT_DARK_THEME,
         accent: null,

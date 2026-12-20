@@ -7,8 +7,8 @@ No suite uses a real account.
 | Suite | Command | Covers |
 | --- | --- | --- |
 | Unit | `npm test` | IPC allow-list, preferences, theme contrast, message cleaning, building and parsing mail, Bcc per account type, Gmail against a fake API, Google sign-in flow, presets, Tuta network rules, updater, spreadsheet formulas |
-| IMAP/SMTP | `npm test` (needs `openssl`) | The provider against local servers: list, search, read, mark, Trash, restore, delete, drafts, send, Sent copy, pushed new mail, deleting on a Gmail-like server |
-| End-to-end | `npm run test:e2e` (Linux: under `xvfb-run -a`) | The real app with a throw-away profile: the Gmail form, add an account, read, blocked images, attachments in a window and in the preview column, reply and send, Trash, themes, no password or message text in any file of the profile |
+| IMAP/SMTP | `npm test` (needs `openssl`) | The provider against local servers: list, search, read, mark, Trash, restore, delete, drafts, send, Sent copy, pushed new mail, deleting and inbox sections on a Gmail-like server |
+| End-to-end | `npm run test:e2e` (Linux: under `xvfb-run -a`) | The real app with a throw-away profile: the Add account panel, add an account, read, blocked images, attachments in a window and in the preview column, reply and send, Trash, themes, Gmail sections, no password or message text in any file of the profile |
 
 Screenshots go to `test/.artifacts/` (not committed).
 
@@ -20,6 +20,7 @@ These need real accounts, so only the owner can do them, on their own computer. 
 - [ ] Add two accounts with app passwords ([GOOGLE_SETUP.md](GOOGLE_SETUP.md)); both sit above the line and are still signed in after a restart.
 - [ ] A sent message appears **once** in Sent.
 - [ ] After saving a draft several times and deleting it, no copies are left in All Mail on gmail.com.
+- [ ] Inbox sections hold the same messages as on gmail.com, and new mail in Promotions gives a dot but no notification.
 - [ ] Optional, Advanced: Google sign-in with your own client.
 - [ ] Send a message with someone in **Bcc**: it arrives, and the other recipients cannot see the Bcc address.
 - [ ] Reply: the answer lands in the same conversation on gmail.com.

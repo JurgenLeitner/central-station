@@ -3,12 +3,12 @@
  * refresh token to get short-lived access tokens. Nothing is stored here.
  */
 
-import type {FolderCounts, FolderId, MessageSummary} from "../../shared/mail.js";
+import {OTHER_SECTIONS, type FolderCounts, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
 import {decodeEntities, parseAddressHeader} from "../addresses.js";
 import {createLogger} from "../logger.js";
 import {refreshAccessToken} from "../oauth.js";
 import type {GoogleClient} from "../vault.js";
-import {AuthError, ProviderError, type Fetcher, type MailProvider, type OutgoingMessage, type RawPage} from "./types.js";
+import {AuthError, ProviderError, type Fetcher, type MailProvider, type OutgoingMessage, type RawPage, type SectionState} from "./types.js";
 
 const log = createLogger("gmail");
 
@@ -16,6 +16,10 @@ const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const PAGE_SIZE = 50;
 
 export const LABEL: Record<FolderId, string> = {inbox: "INBOX", sent: "SENT", drafts: "DRAFT", trash: "TRASH"};
+
+const SECTION_LABEL: Record<OtherSection, string> = {promotions: "CATEGORY_PROMOTIONS", social: "CATEGORY_SOCIAL", updates: "CATEGORY_UPDATES", forums: "CATEGORY_FORUMS"};
+/** Primary is whatever is in none of the other sections, so no message can go missing. */
+const PRIMARY_QUERY = OTHER_SECTIONS.map((s) => `-category:${s}`).join(" ");
 
 interface GmailHeader {
     name: string;
@@ -41,10 +45,12 @@ export const summaryFromGmail = (m: GmailMessage, accountId: string, folder: Fol
     const h = (name: string) => headers.find((x) => x.name.toLowerCase() === name)?.value ?? "";
     const labels = m.labelIds ?? [];
     const dateHeader = Date.parse(h("date"));
+    const section = folder === "inbox" ? OTHER_SECTIONS.find((s) => labels.includes(SECTION_LABEL[s])) : undefined;
     return {
         id: m.id,
         accountId,
         folder,
+        ...(section ? {section} : {}),
         from: parseAddressHeader(h("from")),
         to: parseAddressHeader(h("to")),
         subject: h("subject"),
@@ -161,14 +167,36 @@ export class GmailProvider implements MailProvider {
         return list.filter((m): m is GmailMessage => !!m).map((m) => summaryFromGmail(m, this.accountId, folder));
     }
 
-    async list(folder: FolderId, cursor: string | null, query: string): Promise<RawPage> {
+    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage> {
         const params = new URLSearchParams({labelIds: LABEL[folder], maxResults: String(PAGE_SIZE)});
         if (folder === "trash") params.set("includeSpamTrash", "true");
         if (cursor) params.set("pageToken", cursor);
+        const limit = folder === "inbox" && !query.trim() ? section : undefined;
         if (query.trim()) params.set("q", query.trim());
+        else if (limit === "primary") params.set("q", PRIMARY_QUERY);
+        else if (limit) params.append("labelIds", SECTION_LABEL[limit]);
         const r = await this.api<{messages?: Array<{id: string}>; nextPageToken?: string; resultSizeEstimate?: number}>(`/messages?${params}`);
         const items = await this.summaries((r.messages ?? []).map((m) => m.id), folder);
-        return {items, next: r.nextPageToken ?? null, total: null};
+        return {items, next: r.nextPageToken ?? null, total: null, ...(limit ? {section: limit} : {})};
+    }
+
+    async sections(): Promise<SectionState | null> {
+        const ids = async (labels: string[], max: number, q = ""): Promise<string[]> => {
+            const params = new URLSearchParams({maxResults: String(max)});
+            for (const l of ["INBOX", ...labels]) params.append("labelIds", l);
+            if (q) params.set("q", q);
+            return ((await this.api<{messages?: Array<{id: string}>}>(`/messages?${params}`))?.messages ?? []).map((m) => m.id);
+        };
+        const [primary, ...rest] = await Promise.all([
+            ids(["UNREAD"], 500, PRIMARY_QUERY),
+            ...OTHER_SECTIONS.map(async (id) => {
+                const [newest, unread] = await Promise.all([ids([SECTION_LABEL[id]], 1), ids([SECTION_LABEL[id], "UNREAD"], 1)]);
+                return {id, newest: newest[0], unread: newest[0] !== undefined && newest[0] === unread[0]};
+            }),
+        ]);
+        const others: SectionState["others"] = {};
+        for (const s of rest) if (s.newest !== undefined) others[s.id] = {newest: s.newest, unread: s.unread};
+        return {primaryUnread: primary.length, others};
     }
 
     async fetchRaw(_folder: FolderId, id: string): Promise<Buffer> {

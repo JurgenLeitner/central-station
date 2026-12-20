@@ -2,11 +2,14 @@
 
 ## Accounts
 
-Add accounts with **Add account** at the bottom of the accounts column or in Settings > Accounts.
+Press **Add account** at the bottom of the accounts column or in Settings > Accounts, then choose **Gmail** or **Other mail**. The panel shows the steps, with buttons to the pages you need. It stays open while you are in your browser.
 
-- **Gmail**: your address and an app password. **Open app passwords** takes you to the Google page where you make one; 2-Step Verification must be on. Step by step, and what to do if it does not work: [GOOGLE_SETUP.md](GOOGLE_SETUP.md). Signing in through your own Google Cloud project is possible under Settings > Accounts > Advanced.
-- **Other mail (IMAP)**: e-mail address, name and password. For Yahoo, AOL, iCloud, GMX, WEB.DE, mail.com, Fastmail, Zoho, Posteo and mailbox.org the servers are filled in and a hint says whether you need an app password. For anything else open **Server settings**. **Test connection** checks both servers.
-- **Tuta**: give it a name, then sign in on Tuta's own page inside the window. Its unread count shows in the column.
+- **Gmail, Simple setup**: your address and an app password. 2-Step Verification must be on. What to do if it does not work: [GOOGLE_SETUP.md](GOOGLE_SETUP.md).
+- **Gmail, Advanced (Google sign-in)**: sign in on Google's page through your own Google Cloud project instead.
+- **Other mail**: pick your provider and follow its steps; the servers are filled in. For any other address choose **Another provider**; the servers are guessed and can be changed under **Server settings**. **Test connection** checks both servers.
+- **Tuta** (under Other mail): opens Tuta's own website inside the app, because Tuta does not let other mail apps connect. Its unread count shows in the column.
+
+Outlook.com, Hotmail and Microsoft 365 cannot be added: Microsoft does not let mail apps sign in with a password.
 
 Gmail accounts are listed first, other mail below the line. Drag an account to move it, or right-click it for Move up / Move down, Sign in again, settings and Remove. Click an account to show its folders.
 
@@ -15,6 +18,10 @@ Gmail accounts are listed first, other mail below the line. Drag an account to m
 Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Remote images are blocked until you press **Show images** or **Always for this sender**.
 
 Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F forward, U read/unread, Delete moves to Trash (Shift+Delete deletes for good), Ctrl+A selects all, Ctrl/Shift-click selects several. F5 checks for new mail, Ctrl+N writes a message.
+
+## Gmail sections
+
+A Gmail Inbox opens on **Primary**. The row above the list shows Gmail's other sections, if they hold mail: **Promotions**, **Social**, **Updates** and **Forums**. A dot means new mail since you last opened that section here. The unread number and notifications count Primary only. Searching covers the whole Inbox. Gmail does the sorting; to move a message to another section, use Gmail itself.
 
 ## Attachments
 

@@ -11,6 +11,8 @@ import path from "node:path";
 import {createRequire} from "node:module";
 import {_electron as electron} from "playwright-core";
 
+import {withSections} from "../gmail-like.mjs";
+
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..", "..");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cs-e2e-"));
@@ -44,6 +46,26 @@ const imap = hoodiecrow({
         "": {separator: "/", folders: {Sent: {"special-use": "\\Sent", messages: []}, Drafts: {"special-use": "\\Drafts", messages: []}, Trash: {"special-use": "\\Trash", messages: []}}},
     },
 });
+const filed = (section, raw) => `X-Test-Section: ${section}\r\n${raw}`;
+const gmailLike = withSections(
+    hoodiecrow({
+        secureConnection: true,
+        credentials,
+        plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS", "X-GM-EXT-1"],
+        storage: {
+            INBOX: {
+                messages: [
+                    {raw: filed("updates", msg("Example Bank <bank@example.com>", "Your statement is ready", "Statement")), flags: ["\\Seen"]},
+                    {raw: msg("Dana Example <dana@example.com>", "Weekend plans", "Shall we go hiking?")},
+                    {raw: filed("promotions", msg("Example Shop <shop@example.com>", "20% off everything", "Sale"))},
+                    {raw: filed("social", msg("Example Network <social@example.com>", "You have a new follower", "Hi")), flags: ["\\Seen"]},
+                    {raw: filed("forums", msg("Example List <list@example.com>", "Re: Meeting notes", "Notes")), flags: ["\\Seen"]},
+                ],
+            },
+            "": {separator: "/", folders: {Sent: {"special-use": "\\Sent", messages: []}, Drafts: {"special-use": "\\Drafts", messages: []}, Trash: {"special-use": "\\Trash", messages: []}}},
+        },
+    }),
+);
 const sent = [];
 const smtp = new SMTPServer({
     secure: true,
@@ -60,6 +82,7 @@ const smtp = new SMTPServer({
     logger: false,
 });
 const imapPort = await new Promise((r) => imap.listen(0, "127.0.0.1", () => r(imap.server.address().port)));
+const gmailLikePort = await new Promise((r) => gmailLike.listen(0, "127.0.0.1", () => r(gmailLike.server.address().port)));
 const smtpPort = await new Promise((r) => smtp.listen(0, "127.0.0.1", () => r(smtp.server.address().port)));
 
 // ------------------------------------------------------------------ helpers
@@ -128,30 +151,73 @@ try {
         await shell.locator(".nav-item", {hasText: "Accounts"}).click();
     });
 
-    await check("the Gmail form asks for an app password and rejects a normal one", async () => {
+    await check("Add account offers Gmail and Other mail, with the steps on screen", async () => {
         await shell.screenshot({path: path.join(out, "settings-accounts.png")});
-        assert.equal(await shell.locator("details.advanced").evaluate((d) => d.open), false, "Google Cloud set-up is tucked away");
-        await shell.locator(".btn", {hasText: /^Add Gmail$/}).click();
+        const open = shell.locator("#settings .btn", {hasText: "Add account"});
+        await open.click();
         const m = shell.locator(".modal");
+        assert.deepEqual(await m.locator(".choice strong").allInnerTexts(), ["Gmail", "Other mail"]);
+        await shell.waitForTimeout(400); // let the fade-in finish
+        await shell.screenshot({path: path.join(out, "add-1.png")});
+
+        await m.locator(".choice", {hasText: "Gmail"}).first().click();
         await m.locator(".btn", {hasText: "Open app passwords"}).waitFor();
+        assert.equal(await m.locator(".guide li").count(), 3);
         await m.locator('input[type="email"]').fill("someone@example.com");
         await m.locator('input[type="password"]').fill("my-normal-password");
-        await m.locator(".btn.primary", {hasText: "Add account"}).click();
+        await m.locator('input[type="password"]').press("Enter");
         await m.locator(".form-error", {hasText: "16 letters"}).waitFor();
+        const box = async (sel) => m.locator(sel).boundingBox();
+        const [panel, button] = [await shell.locator(".modal").boundingBox(), await box(".btn.primary")];
+        assert.ok(button.y + button.height < panel.y + panel.height, "Connect stays in view");
+        await shell.locator(".modal-overlay").click({position: {x: 4, y: 4}});
+        assert.equal(await m.locator('input[type="email"]').inputValue(), "someone@example.com", "a click beside the panel keeps the form");
         await m.locator('input[type="password"]').fill("");
         await shell.screenshot({path: path.join(out, "add-gmail.png")});
-        await m.locator(".btn", {hasText: "Cancel"}).click();
-        await shell.locator("details.advanced > summary").click();
-        await shell.locator(".btn", {hasText: "Add with Google sign-in"}).waitFor();
-        await shell.screenshot({path: path.join(out, "settings-accounts-advanced.png")});
+        await m.locator("[role=radio]", {hasText: "Advanced"}).click();
+        await m.locator(".btn", {hasText: "Open Google Cloud"}).waitFor();
+        await shell.screenshot({path: path.join(out, "add-gmail-advanced.png")});
+        await m.locator(".btn.primary", {hasText: "Continue with Google"}).click();
+        await m.locator(".form-error").waitFor();
+
+        await m.locator('[aria-label="Back"]').click();
+        await m.locator(".choice", {hasText: "Other mail"}).click();
+        const tiles = await m.locator(".choice strong").allInnerTexts();
+        assert.equal(new Set(tiles).size, tiles.length, "every provider once");
+        for (const name of ["Yahoo Mail", "iCloud Mail", "GMX", "Tuta", "Another provider"]) assert.ok(tiles.includes(name), name);
+        await shell.screenshot({path: path.join(out, "add-other.png")});
+
+        await m.locator(".choice", {hasText: "GMX"}).click();
+        const host = m.locator(".field", {hasText: "Incoming (IMAP) server"}).locator("input");
+        assert.equal(await host.inputValue(), "imap.gmx.com");
+        await m.locator('input[type="email"]').fill("someone@gmx.net");
+        await m.locator('input[type="email"]').blur();
+        assert.equal(await host.inputValue(), "imap.gmx.net", "the address picks the right servers");
+        await m.locator('[aria-label="Back"]').click();
+        await m.locator(".choice", {hasText: "Yahoo"}).click();
+        await m.locator(".btn", {hasText: "Open Account Security"}).waitFor();
+        await shell.screenshot({path: path.join(out, "add-yahoo.png")});
+        await m.locator('[aria-label="Back"]').click();
+        await m.locator(".choice", {hasText: "Tuta"}).last().click();
+        await m.locator(".btn.primary", {hasText: "Open Tuta"}).waitFor();
+        await m.locator('[aria-label="Back"]').click();
+        await m.locator(".choice", {hasText: "Another provider"}).click();
+        await m.locator('input[type="email"]').fill("someone@outlook.com");
+        await m.locator('input[type="password"]').fill("x");
+        await m.locator(".btn.primary").click();
+        await m.locator(".form-error", {hasText: "Microsoft 365"}).waitFor();
+        await shell.keyboard.press("Escape");
+        assert.equal(await m.count(), 0);
     });
 
-    await check("adds an IMAP account through the form", async () => {
-        await shell.locator(".btn", {hasText: "Add other mail (IMAP)"}).click();
+    await check("adds an IMAP account through the panel", async () => {
+        await shell.locator("#settings .btn", {hasText: "Add account"}).click();
         const m = shell.locator(".modal");
+        await m.locator(".choice", {hasText: "Other mail"}).click();
+        await m.locator(".choice", {hasText: "Another provider"}).click();
         await m.locator('input[type="email"]').fill("testuser@example.com");
-        await m.locator("input").nth(1).fill("Test User");
         await m.locator('input[type="password"]').fill("testpass");
+        await m.locator(".field", {hasText: "Your name"}).locator("input").fill("Test User");
         await m.locator("summary").click();
         const field = (label) => m.locator(".field", {hasText: label}).locator("input, select").first();
         await field("Incoming (IMAP) server").fill("localhost");
@@ -161,7 +227,7 @@ try {
         await field("User name").fill("testuser");
         await m.locator(".btn", {hasText: "Test connection"}).click();
         await m.locator(".form-ok", {hasText: "Connected"}).waitFor({timeout: 20_000});
-        await m.locator(".btn.primary", {hasText: "Add account"}).click();
+        await m.locator(".btn.primary", {hasText: "Connect"}).click();
         await shell.waitForSelector(".settings-page .row-label:has-text('Test User (testuser@example.com)')", {timeout: 20_000});
         await shell.locator(".nav-close").click();
         await shell.waitForSelector("#mail:not([hidden])");
@@ -313,6 +379,46 @@ try {
         assert.equal(await views(), before, "the viewer is released when the message changes");
     });
 
+    await check("Gmail sections: Primary first, the others one click away", async () => {
+        assert.ok(await shell.locator("#sections").isHidden(), "an ordinary IMAP account has no sections row");
+        await shell.evaluate(
+            ([imapPort, smtpPort]) =>
+                window.cs.invoke("accounts:add-imap", {
+                    email: "dana@example.org",
+                    name: "Sections Test",
+                    password: "testpass",
+                    settings: {imapHost: "localhost", imapPort, imapSecurity: "tls", smtpHost: "localhost", smtpPort, smtpSecurity: "tls", username: "testuser", saveSent: false, folders: {sent: "", drafts: "", trash: ""}},
+                }),
+            [gmailLikePort, smtpPort],
+        );
+        const acct = shell.locator(".acct", {hasText: "dana@example.org"});
+        await acct.click();
+        const subjects = () => shell.locator(".msg .m-subject").allInnerTexts();
+        const tab = (name) => shell.locator(".section", {hasText: name});
+        await shell.waitForSelector(".msg:has-text('Weekend plans')", {timeout: 15_000});
+        await tab("Promotions").waitFor();
+        assert.deepEqual(await subjects(), ["Weekend plans"]);
+        assert.deepEqual(await shell.locator(".section").allInnerTexts(), ["Primary", "Promotions", "Social", "Updates", "Forums"]);
+        assert.equal(await tab("Promotions").locator(".dot").count(), 1);
+        assert.equal(await tab("Updates").locator(".dot").count(), 0);
+        // Promotions has an unread message too, but only Primary counts.
+        assert.equal((await shell.locator(".folder[aria-current='page'] .badge").innerText()).trim(), "1");
+        await shell.screenshot({path: path.join(out, "sections.png")});
+        await tab("Promotions").click();
+        await shell.waitForSelector(".msg:has-text('20% off everything')");
+        assert.deepEqual(await subjects(), ["20% off everything"]);
+        await shell.locator(".folder[aria-current='page']", {hasText: "Inbox"}).click();
+        await shell.waitForSelector(".msg:has-text('Weekend plans')");
+        assert.equal(await tab("Primary").getAttribute("aria-current"), "true");
+        await shell.waitForFunction(() => !document.querySelector(".section .dot"), null, {timeout: 5000});
+        await shell.locator(".search input").fill("statement");
+        await shell.waitForSelector(".msg:has-text('Your statement is ready')", {timeout: 10_000});
+        assert.equal(await shell.locator(".section[aria-current]").count(), 0);
+        await tab("Social").click();
+        await shell.waitForSelector(".msg:has-text('new follower')");
+        assert.equal(await shell.locator(".search input").inputValue(), "");
+    });
+
     await check("no errors in the app pages", async () => {
         const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT/.test(e));
         assert.deepEqual(relevant, []);
@@ -341,6 +447,7 @@ try {
 } finally {
     await app.close().catch(() => undefined);
     imap.close?.();
+    gmailLike.close?.();
     smtp.close();
     fs.rmSync(tmp, {recursive: true, force: true});
 }
