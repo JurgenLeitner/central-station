@@ -121,6 +121,15 @@ const app = await electron.launch({
     },
     timeout: 60_000,
 });
+// Says why, if spelling suggestions do not come (dictionaries are downloaded on Linux).
+await app.evaluate(({app, session}) => {
+    globalThis.spellingEvents = [];
+    const listen = (s) => {
+        for (const e of ["initialized", "download-begin", "download-success", "download-failure"]) s.on(`spellcheck-dictionary-${e}`, (_e, l) => globalThis.spellingEvents.push(`${e} ${l}`));
+    };
+    void app.whenReady().then(() => listen(session.defaultSession));
+    app.on("session-created", listen);
+});
 const consoleErrors = [];
 const watch = (p) => {
     p.on("console", (m) => m.type() === "error" && consoleErrors.push(`${p.url()}: ${m.text()}`));
@@ -389,14 +398,24 @@ try {
         const compose = await opened;
         const editor = compose.locator(".editor");
         await editor.click();
-        await compose.keyboard.type("helllo ");
         let menu = {};
-        // Linux downloads the dictionary first.
-        for (let i = 0; i < 60 && !("hello" in menu); i++) {
-            await sleep(300);
+        // Linux downloads the dictionary first, and text typed before that may stay unchecked: type it again each time.
+        for (let i = 0; i < 40 && !("hello" in menu); i++) {
+            await editor.fill("");
+            await compose.keyboard.type("helllo ");
+            await sleep(400);
             await editor.click({button: "right", position: {x: 22, y: 22}});
             menu = await labels();
             if (!("hello" in menu)) await app.evaluate(() => void (globalThis.lastMenu = null));
+        }
+        if (!("hello" in menu)) {
+            const state = await app.evaluate(({BrowserWindow}) => {
+                const s = BrowserWindow.getAllWindows()[0].webContents.session;
+                return {languages: s.getSpellCheckerLanguages(), enabled: s.isSpellCheckerEnabled()};
+            });
+            const dir = path.join(profile, "Dictionaries");
+            const files = fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => `${f} ${fs.statSync(path.join(dir, f)).size}`) : null;
+            throw new Error(`no suggestion: ${JSON.stringify({...state, files, spellingEvents: await app.evaluate(() => globalThis.spellingEvents), menu: Object.keys(menu), text: await editor.innerText()})}`);
         }
         for (const l of ["hello", "Add to dictionary", "Cut", "Copy", "Paste", "Paste without formatting", "Select all", "Spelling"]) assert.ok(l in menu, l);
         await choose("hello");
