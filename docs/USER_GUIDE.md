@@ -16,13 +16,17 @@ Gmail accounts are listed first, other mail below the line. Drag an account to m
 
 ## Reading
 
-Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Every row has a small bin to delete that message. Dates show the day as well, such as "Yesterday 19 Dec"; Settings > Reading can shorten them to the date only.
+Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Every row has a small star and a small bin to star or delete that message. Dates show the day as well, such as "Yesterday 19 Dec"; Settings > Reading can shorten them to the date only.
 
 **Pictures.** Pictures sent inside a message always show. Pictures that a message only links to, as most newsletters do, are blocked until you press **Show pictures** or **Always for this sender**, because loading them can tell the sender that you opened the message. To always load them, choose Settings > Reading > Pictures in messages > **Always show**.
 
 **Right-click** selected text to copy it, a link to open or copy it, or a picture to copy it.
 
-Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F forward, U read/unread, Delete moves to Trash (Shift+Delete deletes for good), Ctrl+A selects all, Ctrl/Shift-click selects several. F5 checks for new mail, Ctrl+N writes a message.
+Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F forward, U read/unread, S star, Delete moves to Trash (Shift+Delete deletes for good), Ctrl+A selects all, Ctrl/Shift-click selects several. F5 checks for new mail, Ctrl+N writes a message.
+
+**Filter.** The button beside the search box shows only **Unread**, **Read** or **Starred** messages. It works together with search and with Gmail's sections, and goes back to All when you open another folder. Under Unread, the message you are reading stays in the list until you leave it.
+
+**Stars** are kept by the mail server, so a star set here also shows in Gmail on the web and on your phone, and the other way round. Gmail accounts have a **Starred** folder above Trash with every starred message, also those outside the Inbox; taking a star off there removes the message from that folder only. If it says that Gmail does not show the folder, open Settings > Labels on gmail.com and tick **Show in IMAP** next to Starred.
 
 ## Gmail sections
 

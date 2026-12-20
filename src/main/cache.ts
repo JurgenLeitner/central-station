@@ -73,13 +73,14 @@ export class HeaderCache {
         this.scheduleSave();
     }
 
-    /** Update flags of cached items (read/unread) or drop items (moved/deleted). */
-    patch(accountId: string, folder: FolderId, ids: string[], change: {unread?: boolean; remove?: boolean}): void {
+    /** Update flags of cached items (read/unread, starred) or drop items (moved/deleted). */
+    patch(accountId: string, folder: FolderId, ids: string[], change: {unread?: boolean; starred?: boolean; remove?: boolean}): void {
         const data = this.load(accountId);
         const set = new Set(ids);
         const entries = (Object.keys(data) as ListKey[]).filter((k) => k === folder || k.startsWith(`${folder}:`)).map((k) => data[k]!);
         if (!entries.length) return;
-        for (const entry of entries) entry.items = change.remove ? entry.items.filter((m) => !set.has(m.id)) : entry.items.map((m) => (set.has(m.id) && change.unread !== undefined ? {...m, unread: change.unread} : m));
+        const {remove, ...flags} = change;
+        for (const entry of entries) entry.items = remove ? entry.items.filter((m) => !set.has(m.id)) : entry.items.map((m) => (set.has(m.id) ? {...m, ...flags} : m));
         this.dirty.add(accountId);
         this.scheduleSave();
     }

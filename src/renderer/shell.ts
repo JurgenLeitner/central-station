@@ -2,7 +2,7 @@
 
 import type {ChangedEvent, SelectRequest, ShellState, ShellTheme, ShellToast} from "../shared/ipc.js";
 import {localiseTitles, platformKeys} from "../shared/keys.js";
-import {displayName, FOLDER_LABELS, FOLDERS, SECTION_LABELS, SECTIONS, type SectionDots, type SectionId, type AccountInfo, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
+import {displayName, FILTER_LABELS, FILTERS, FOLDER_LABELS, FOLDERS, SECTION_LABELS, SECTIONS, type SectionDots, type SectionId, type AccountInfo, type AllFolderCounts, type FilterId, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
 import type {Prefs} from "../shared/prefs.js";
 import {action, applyThemeVars, bridge, contextMenu, errorText, formatBytes, fullDate, h, icon, iconButton, invoke, listDate} from "./dom.js";
 import {setIcon, type IconName} from "./icons.js";
@@ -12,7 +12,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 
 const root = document.documentElement;
 const settings = new SettingsPanel($("settings-nav"), $("settings-body"));
-const FOLDER_ICONS: Record<FolderId, IconName> = {inbox: "inbox", sent: "send", drafts: "drafts", trash: "trash"};
+const FOLDER_ICONS: Record<FolderId, IconName> = {inbox: "inbox", sent: "send", drafts: "drafts", starred: "star", trash: "trash"};
 const DEFAULT_WIDTHS = {accounts: 248, list: 400};
 
 let state: ShellState | null = null;
@@ -23,12 +23,13 @@ let lastThemeKey = "";
 // ------------------------------------------------------------------ mail state
 
 let accounts: AccountInfo[] = [];
-let counts: Record<string, Record<FolderId, FolderCounts>> = {};
+let counts: Record<string, AllFolderCounts> = {};
 let webUnread: Record<string, number> = {};
 let current: {accountId: string; folder: FolderId | null} | null = null;
 let items: MessageSummary[] = [];
 let nextCursor: string | null = null;
 let query = "";
+let filter: FilterId = "all";
 /** Gmail's inbox sections per account; empty for servers without them. */
 let sections: Record<string, SectionDots> = {};
 let section: SectionId = "primary";
@@ -338,7 +339,7 @@ const accountBlock = (a: AccountInfo): HTMLElement => {
             h(
                 "div",
                 {class: "folders", role: "list"},
-                ...FOLDERS.map((f) => {
+                ...FOLDERS.filter((f) => f !== "starred" || a.gmail || !!counts[a.id]?.starred).map((f) => {
                     const c = counts[a.id]?.[f];
                     const n = f === "drafts" ? (c?.total ?? 0) : f === "inbox" ? (c?.unread ?? 0) : 0;
                     return h(
@@ -449,9 +450,10 @@ const selectFolder = async (accountId: string, folder: FolderId): Promise<void> 
         $("mail").classList.remove("web-mode");
         void invoke("web:select", null);
     }
-    // Inbox always opens on Primary.
-    const same = current?.accountId === accountId && current.folder === folder && section === "primary";
+    // Inbox always opens on Primary, and every folder unfiltered.
+    const same = current?.accountId === accountId && current.folder === folder && section === "primary" && filter === "all";
     section = "primary";
+    filter = "all";
     current = {accountId, folder};
     if (!expanded().has(accountId)) setExpanded(accountId, true);
     if (!same) {
@@ -513,7 +515,7 @@ const renderListShell = (): void => {
             "div",
             {class: "list-head"},
             h("div", {class: "list-title"}, h("h1", null, FOLDER_LABELS[folder], h("span", {class: "sub"}, acc.email)), tools),
-            h("div", {class: "search"}, icon("search"), search),
+            h("div", {class: "search-row"}, h("div", {class: "search"}, icon("search"), search), h("button", {class: "btn ghost filter-btn", id: "filter-btn", "aria-haspopup": "menu", on: {click: filterMenu}})),
             h("nav", {class: "sections", id: "sections", "aria-label": "Inbox sections", hidden: true}),
         ),
         h("div", {class: "bulk", id: "bulk", hidden: true}),
@@ -525,6 +527,36 @@ const renderListShell = (): void => {
     });
     scroller.addEventListener("keydown", onListKey);
     renderSections();
+    renderFilter();
+};
+
+/** The button beside the search box. While a filter is on it says which one. */
+const renderFilter = (): void => {
+    const btn = $("filter-btn");
+    if (!btn) return;
+    const on = filter !== "all";
+    btn.classList.toggle("on", on);
+    btn.title = on ? `Showing: ${FILTER_LABELS[filter]}. Click to change.` : "Filter: all messages";
+    btn.setAttribute("aria-label", btn.title);
+    btn.replaceChildren(icon("filter"), ...(on ? [FILTER_LABELS[filter]] : []));
+};
+
+const filterMenu = (): void => {
+    const r = $("filter-btn").getBoundingClientRect();
+    const choices = FILTERS.filter((f) => f !== "starred" || current?.folder !== "starred");
+    contextMenu(r.left, r.bottom + 4, choices.map((f) => ({label: FILTER_LABELS[f], checked: f === filter, run: () => void setFilter(f)})));
+};
+
+const setFilter = async (f: FilterId): Promise<void> => {
+    if (f === filter) return;
+    filter = f;
+    items = [];
+    nextCursor = null;
+    checked.clear();
+    selectedId = null;
+    clearDetail();
+    renderFilter();
+    await loadList(false);
 };
 
 /** The slim row under the search box: only for inboxes with sections, and only sections that hold mail. */
@@ -570,7 +602,10 @@ const loadList = async (more: boolean, quiet = false): Promise<void> => {
     const token = ++listToken;
     listBusy = true;
     listError = null;
-    if (!more && !quiet && !query) {
+    const open = quiet && filter !== "all" ? items.find((m) => m.id === selectedId) : undefined;
+    if (!more && !quiet && filter !== "all") {
+        if (!items.length) renderItems();
+    } else if (!more && !quiet && !query) {
         // Show the encrypted header cache instantly while the server answers.
         const cached = await invoke<ListPage | null>("mail:list", cur.accountId, folder, null, "", true, part).catch(() => null);
         if (token !== listToken) return;
@@ -585,9 +620,14 @@ const loadList = async (more: boolean, quiet = false): Promise<void> => {
     }
     root.dataset["loading"] = "true";
     try {
-        const page = await invoke<ListPage>("mail:list", cur.accountId, folder, more ? nextCursor : null, query, false, part);
+        const page = await invoke<ListPage>("mail:list", cur.accountId, folder, more ? nextCursor : null, query, false, part, filter);
         if (token !== listToken) return;
         items = more ? [...items, ...page.items.filter((m) => !items.some((x) => x.id === m.id))] : page.items;
+        // Reading a message takes it out of "Unread": leave it in the list while it is open.
+        if (open && !items.some((m) => m.id === open.id)) {
+            const at = items.findIndex((m) => m.date < open.date);
+            items.splice(at < 0 ? items.length : at, 0, open);
+        }
         nextCursor = page.next;
         listFromCache = false;
         for (const id of [...checked]) if (!items.some((m) => m.id === id)) checked.delete(id);
@@ -631,7 +671,7 @@ const renderItems = (): void => {
                 on: {
                     click: (e) => onRowClick(m, e as MouseEvent),
                     dblclick: (e) => {
-                        if (!(e.target as Element).closest(".m-del")) openInWindow(m);
+                        if (!(e.target as Element).closest(".m-acts")) openInWindow(m);
                     },
                     contextmenu: (e) => {
                         e.preventDefault();
@@ -645,16 +685,13 @@ const renderItems = (): void => {
                 },
             },
             h("div", {class: "m-from"}, senderLabel(m)),
-            h("div", {class: "m-date"}, m.hasAttachments ? icon("paperclip") : null, m.starred ? icon("star") : null, listDate(m.date, actual)),
+            h("div", {class: "m-date"}, m.hasAttachments ? icon("paperclip") : null, listDate(m.date, actual)),
             h("div", {class: "m-subject"}, m.subject || "(no subject)"),
-            iconButton(
-                m.folder === "trash" ? "deleteForever" : "trash",
-                m.folder === "trash" ? "Delete forever" : "Delete",
-                (e) => {
-                    e.stopPropagation();
-                    void remove([m.id]);
-                },
-                "m-del",
+            h(
+                "div",
+                {class: "m-acts", on: {click: (e) => e.stopPropagation()}},
+                m.folder !== "trash" ? iconButton("star", m.starred ? "Remove star (S)" : "Add star (S)", () => void star([m.id], !m.starred), `m-star ${m.starred ? "on" : ""}`) : null,
+                iconButton(m.folder === "trash" ? "deleteForever" : "trash", m.folder === "trash" ? "Delete forever" : "Delete", () => void remove([m.id]), "m-del"),
             ),
             m.snippet ? h("div", {class: "m-snippet"}, m.snippet) : null,
         );
@@ -663,7 +700,7 @@ const renderItems = (): void => {
     if (!items.length) {
         if (listBusy) rows.push(h("div", {class: "list-note"}, "Loading…"));
         else if (listError) rows.push(h("div", {class: "list-note"}, h("div", null, listError), h("button", {class: "btn", on: {click: () => void loadList(false)}}, "Try again")));
-        else rows.push(h("div", {class: "list-note"}, query ? "No messages match your search." : `${current?.folder === "inbox" && section !== "primary" ? SECTION_LABELS[section] : current?.folder ? FOLDER_LABELS[current.folder] : "This folder"} is empty.`));
+        else rows.push(h("div", {class: "list-note"}, query ? "No messages match your search." : filter !== "all" ? `No ${FILTER_LABELS[filter].toLowerCase()} messages here.` : `${current?.folder === "inbox" && section !== "primary" ? SECTION_LABELS[section] : current?.folder ? FOLDER_LABELS[current.folder] : "This folder"} is empty.`));
     } else if (listError) {
         rows.push(h("div", {class: "list-more"}, listError));
     } else if (listBusy && (nextCursor || listFromCache)) {
@@ -684,7 +721,7 @@ const renderBulk = (): void => {
         h("span", {class: "count"}, `${ids.length} selected`),
         iconButton("markRead", "Mark as read", () => void mark(ids, false)),
         iconButton("markUnread", "Mark as unread", () => void mark(ids, true)),
-        ...(trash ? [iconButton("restore", "Restore", () => void restore(ids))] : []),
+        ...(trash ? [iconButton("restore", "Restore", () => void restore(ids))] : [iconButton("star", allStarred(ids) ? "Remove stars" : "Add stars", () => void star(ids, !allStarred(ids)))]),
         iconButton(trash ? "deleteForever" : "trash", trash ? "Delete forever" : "Delete", () => void remove(ids)),
         iconButton("close", "Clear selection", () => {
             checked.clear();
@@ -759,6 +796,7 @@ const onListKey = (e: KeyboardEvent): void => {
         else if (e.key === "a") void compose("reply-all", sel.id);
         else if (e.key === "f") void compose("forward", sel.id);
         else if (e.key === "u") void mark([sel.id], !sel.unread);
+        else if (e.key === "s" && sel.folder !== "trash") void star(targetIds(), !allStarred(targetIds()));
     }
 };
 
@@ -780,6 +818,7 @@ const messageMenu = (m: MessageSummary, x: number, y: number): void => {
             : []),
         {label: "Mark as read", run: () => void mark(ids, false)},
         {label: "Mark as unread", run: () => void mark(ids, true)},
+        ...(!trash ? [{label: `${allStarred(ids) ? "Remove" : "Add"} star${many ? "s" : ""}`, run: () => void star(ids, !allStarred(ids))}] : []),
         "sep",
         ...(trash ? [{label: "Restore to Inbox", run: () => void restore(ids)}] : []),
         trash ? {label: "Delete forever…", danger: true, run: () => void remove(ids)} : {label: "Delete", danger: true, run: () => void remove(ids)},
@@ -811,6 +850,23 @@ const mark = async (ids: string[], unread: boolean): Promise<void> => {
     renderItems();
     try {
         await invoke("mail:mark", current.accountId, current.folder, ids, unread);
+    } catch (e) {
+        toast({kind: "error", message: errorText(e)});
+        void loadList(false, true);
+    }
+};
+
+const allStarred = (ids: string[]): boolean => items.every((m) => m.starred || !ids.includes(m.id));
+
+const star = async (ids: string[], on: boolean): Promise<void> => {
+    const cur = current;
+    if (!cur?.folder || !ids.length) return;
+    for (const m of items) if (ids.includes(m.id)) m.starred = on;
+    // In the Starred folder a message without its star is gone; under a filter it stays until the next refresh.
+    if (cur.folder === "starred" && !on) dropFromList(ids);
+    else renderItems();
+    try {
+        await invoke("mail:star", cur.accountId, cur.folder, ids, on);
     } catch (e) {
         toast({kind: "error", message: errorText(e)});
         void loadList(false, true);
@@ -1068,7 +1124,7 @@ window.addEventListener("resize", reportWebBounds);
 
 // ------------------------------------------------------------------ data from main
 
-const applyCounts = (p: {counts: Record<string, Record<FolderId, FolderCounts>>; sections: Record<string, SectionDots>; web: Record<string, number>}): void => {
+const applyCounts = (p: {counts: Record<string, AllFolderCounts>; sections: Record<string, SectionDots>; web: Record<string, number>}): void => {
     counts = p.counts ?? {};
     sections = p.sections ?? {};
     webUnread = p.web ?? {};

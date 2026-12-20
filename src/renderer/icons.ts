@@ -72,6 +72,7 @@ export const ICONS = {
     link: svg(`<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`),
     clearFormat: svg(`<path d="M6 5h12M12 5l-3 14"/><path d="m15 14 5 5M20 14l-5 5"/>`),
     text: svg(`<path d="M5 6.5h14M5 11h14M5 15.5h9"/>`),
+    filter: svg(`<path d="M4 6.5h16M7 12h10M10 17.5h4"/>`),
     star: svg(`<path d="m12 3.8 2.5 5.1 5.6.8-4 3.9 1 5.6-5.1-2.7-5 2.7.9-5.6-4-3.9 5.6-.8L12 3.8Z"/>`),
     grip: svg(`<circle cx="9" cy="6" r="1" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="9" cy="12" r="1" fill="currentColor"/><circle cx="15" cy="12" r="1" fill="currentColor"/><circle cx="9" cy="18" r="1" fill="currentColor"/><circle cx="15" cy="18" r="1" fill="currentColor"/>`),
     key: svg(`<circle cx="8" cy="14.5" r="4"/><path d="m11 11.5 8.5-8.5M16 6.5l2.5 2.5M14 8.5l2 2"/>`),

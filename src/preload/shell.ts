@@ -36,6 +36,7 @@ const INVOKE = new Set([
     "mail:list",
     "mail:open",
     "mail:mark",
+    "mail:star",
     "mail:trash",
     "mail:restore",
     "mail:delete-forever",

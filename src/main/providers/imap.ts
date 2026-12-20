@@ -3,11 +3,11 @@
  * TLS is always required: direct TLS or STARTTLS, never plain text.
  */
 
-import {ImapFlow, type FetchMessageObject, type ImapFlowOptions, type MessageStructureObject} from "imapflow";
+import {ImapFlow, type FetchMessageObject, type ImapFlowOptions, type MessageStructureObject, type SearchObject} from "imapflow";
 import nodemailer from "nodemailer";
 
 import type {ImapSettings} from "../../shared/ipc.js";
-import {OTHER_SECTIONS, type Address, type FolderCounts, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
+import {OTHER_SECTIONS, type Address, type AllFolderCounts, type FilterId, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
 import {isGoogleHost} from "./presets.js";
 import {createLogger} from "../logger.js";
 import {AuthError, ProviderError, type MailProvider, type OutgoingMessage, type RawPage, type SectionState} from "./types.js";
@@ -52,6 +52,8 @@ export const summaryFromImap = (m: FetchMessageObject, accountId: string, folder
     };
 };
 
+type FolderPaths = Record<Exclude<FolderId, "starred">, string> & {starred?: string};
+
 const uidList = (ids: string[]): string => ids.filter((i) => /^\d+$/.test(i)).join(",");
 
 const friendlyError = (e: unknown): Error => {
@@ -66,7 +68,7 @@ const friendlyError = (e: unknown): Error => {
 export class ImapProvider implements MailProvider {
     private client: ImapFlow | null = null;
     private connecting: Promise<ImapFlow> | null = null;
-    private paths: Record<FolderId, string> | null = null;
+    private paths: FolderPaths | null = null;
     private lastUidNext: number | null = null;
     private sectionCache: {key: string; at: number; uids: Record<OtherSection, number[]>} | null = null;
     private inboxTimer: NodeJS.Timeout | null = null;
@@ -120,7 +122,7 @@ export class ImapProvider implements MailProvider {
         return this.connecting;
     }
 
-    private async folders(): Promise<Record<FolderId, string>> {
+    private async folders(): Promise<FolderPaths> {
         if (this.paths) return this.paths;
         const c = await this.connection();
         const list = await c.list();
@@ -151,7 +153,9 @@ export class ImapProvider implements MailProvider {
                 sent = "Sent";
             }
         }
-        this.paths = {inbox: "INBOX", sent, drafts, trash};
+        // Gmail's Starred, unless the user hid it from mail apps.
+        const starred = bySpecial("\\Flagged");
+        this.paths = {inbox: "INBOX", sent, drafts, trash, ...(starred ? {starred} : {})};
         return this.paths;
     }
 
@@ -160,6 +164,7 @@ export class ImapProvider implements MailProvider {
         try {
             const c = await this.connection();
             const path = (await this.folders())[folder];
+            if (!path) throw new ProviderError("Gmail does not show its Starred folder to mail apps. On gmail.com open Settings, then Labels, and tick Show in IMAP next to Starred.");
             const lock = await c.getMailboxLock(path);
             try {
                 return await fn(c);
@@ -219,13 +224,13 @@ export class ImapProvider implements MailProvider {
         });
     }
 
-    async counts(): Promise<Record<FolderId, FolderCounts>> {
+    async counts(): Promise<AllFolderCounts> {
         try {
             const c = await this.connection();
             const paths = await this.folders();
-            const out = {} as Record<FolderId, FolderCounts>;
-            for (const f of Object.keys(paths) as FolderId[]) {
-                const s = await c.status(paths[f], {messages: true, unseen: true});
+            const out = {} as AllFolderCounts;
+            for (const [f, path] of Object.entries(paths) as Array<[FolderId, string]>) {
+                const s = await c.status(path, {messages: true, unseen: true});
                 out[f] = {unread: s ? (s.unseen ?? 0) : 0, total: s ? (s.messages ?? 0) : 0};
             }
             return out;
@@ -235,44 +240,44 @@ export class ImapProvider implements MailProvider {
         }
     }
 
-    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage> {
+    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId, filter: FilterId = "all"): Promise<RawPage> {
         return this.withFolder(folder, async (c) => {
             const box = c.mailbox;
             const exists = box ? box.exists : 0;
             const q = query.trim();
+            const from = cursor && /^\d+$/.test(cursor) ? Number(cursor) : null;
             const fetchQuery = {uid: true, envelope: true, flags: true, bodyStructure: true, internalDate: true};
             const filed = section && folder === "inbox" && !q ? await this.sectionUids(c) : null;
-            if (section && filed) {
-                let all: number[];
-                if (section === "primary") {
-                    const found = await c.search({all: true}, {uid: true});
-                    const elsewhere = new Set(OTHER_SECTIONS.flatMap((id) => filed[id]));
-                    all = (Array.isArray(found) ? found : []).filter((uid) => !elsewhere.has(uid)).sort((a, b) => b - a);
-                } else all = filed[section];
-                // The cursor is the last UID shown, so deleting messages meanwhile skips nothing.
-                const rest = cursor && /^\d+$/.test(cursor) ? all.filter((uid) => uid < Number(cursor)) : all;
-                const slice = rest.slice(0, PAGE_SIZE);
-                if (!slice.length) return {items: [], next: null, total: all.length, section};
-                const msgs = await c.fetchAll(slice.join(","), fetchQuery, {uid: true});
-                msgs.sort((a, b) => b.uid - a.uid);
-                return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: rest.length > PAGE_SIZE ? String(slice[slice.length - 1]) : null, total: all.length, section};
-            }
-            if (!q) {
-                const end = cursor && /^\d+$/.test(cursor) ? Math.min(Number(cursor), exists) : exists;
+            if (!q && !filed && filter === "all") {
+                const end = from === null ? exists : Math.min(from, exists);
                 if (end < 1) return {items: [], next: null, total: exists};
                 const start = Math.max(1, end - PAGE_SIZE + 1);
                 const msgs = await c.fetchAll(`${start}:${end}`, fetchQuery);
                 msgs.sort((a, b) => b.seq - a.seq);
                 return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: start > 1 ? String(start - 1) : null, total: exists};
             }
-            const found = await c.search({or: [{subject: q}, {from: q}, {to: q}, {body: q}]}, {uid: true});
-            const uids = (Array.isArray(found) ? found : []).sort((a, b) => b - a);
-            const offset = cursor && /^\d+$/.test(cursor) ? Number(cursor) : 0;
-            const slice = uids.slice(offset, offset + PAGE_SIZE);
-            if (!slice.length) return {items: [], next: null, total: uids.length};
+            let all: number[];
+            if (filed && section && section !== "primary" && filter === "all") all = filed[section];
+            else {
+                const criteria: SearchObject = {
+                    ...(filter === "unread" ? {seen: false} : filter === "read" ? {seen: true} : filter === "starred" ? {flagged: true} : {}),
+                    ...(q ? {or: [{subject: q}, {from: q}, {to: q}, {body: q}]} : {}),
+                };
+                const found = await c.search(Object.keys(criteria).length ? criteria : {all: true}, {uid: true});
+                all = (Array.isArray(found) ? found : []).sort((a, b) => b - a);
+                if (filed && section) {
+                    const other = new Set(section === "primary" ? OTHER_SECTIONS.flatMap((id) => filed[id]) : filed[section]);
+                    all = all.filter((uid) => other.has(uid) !== (section === "primary"));
+                }
+            }
+            const shown = filed && section ? {section} : {};
+            // The cursor is the last UID shown, so messages deleted or read meanwhile skip nothing.
+            const rest = from === null ? all : all.filter((uid) => uid < from);
+            const slice = rest.slice(0, PAGE_SIZE);
+            if (!slice.length) return {items: [], next: null, total: all.length, ...shown};
             const msgs = await c.fetchAll(slice.join(","), fetchQuery, {uid: true});
             msgs.sort((a, b) => b.uid - a.uid);
-            return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: offset + PAGE_SIZE < uids.length ? String(offset + PAGE_SIZE) : null, total: uids.length};
+            return {items: msgs.map((m) => summaryFromImap(m, this.accountId, folder)), next: rest.length > PAGE_SIZE ? String(slice[slice.length - 1]) : null, total: all.length, ...shown};
         });
     }
 
@@ -331,6 +336,15 @@ export class ImapProvider implements MailProvider {
         await this.withFolder(folder, async (c) => {
             if (unread) await c.messageFlagsRemove(range, ["\\Seen"], {uid: true});
             else await c.messageFlagsAdd(range, ["\\Seen"], {uid: true});
+        });
+    }
+
+    async setStarred(folder: FolderId, ids: string[], starred: boolean): Promise<void> {
+        const range = uidList(ids);
+        if (!range) return;
+        await this.withFolder(folder, async (c) => {
+            if (starred) await c.messageFlagsAdd(range, ["\\Flagged"], {uid: true});
+            else await c.messageFlagsRemove(range, ["\\Flagged"], {uid: true});
         });
     }
 

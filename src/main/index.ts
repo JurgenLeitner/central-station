@@ -7,7 +7,7 @@ import path from "node:path";
 import {app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, session, shell, type IpcMainInvokeEvent} from "electron";
 
 import {APP_ACTIONS, STORAGE_CLEAR_KINDS, type AddImapRequest, type AppAction, type AppInfo, type ShellTheme, type StorageClearKind, type WebViewBounds} from "../shared/ipc.js";
-import {displayName, isWebService, SECTIONS, WEB_SERVICE_NAMES, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
+import {displayName, FILTERS, isWebService, SECTIONS, WEB_SERVICE_NAMES, type ComposeData, type ComposeInit, type ComposeMode, type FolderId} from "../shared/mail.js";
 import {httpCacheBudgetMB, type Prefs} from "../shared/prefs.js";
 import {resolveActiveTheme, shellVariables} from "../shared/theme-vars.js";
 import {AccountStore} from "./accounts.js";
@@ -735,15 +735,16 @@ function registerIpc(): void {
 
     // ---------------------------------------------------------------- mail
     handle("mail:counts", () => ({counts: mail.allCounts(), sections: mail.allSections(), web: Object.fromEntries(webUnread)}));
-    handle("mail:list", async (_e, accountId, folder, cursor, query, cacheOnly, section) => {
+    handle("mail:list", async (_e, accountId, folder, cursor, query, cacheOnly, section, filter) => {
         const acc = str(accountId, 64);
         const f = folderArg(folder);
         const s = f === "inbox" ? SECTIONS.find((x) => x === section) : undefined;
         if (cacheOnly === true) return mail.cachedList(acc, f, s);
-        return mail.list(acc, f, typeof cursor === "string" ? cursor.slice(0, 500) : null, typeof query === "string" ? query.slice(0, 500) : "", s);
+        return mail.list(acc, f, typeof cursor === "string" ? cursor.slice(0, 500) : null, typeof query === "string" ? query.slice(0, 500) : "", s, FILTERS.find((x) => x === filter) ?? "all");
     });
     handle("mail:open", (_e, accountId, folder, id, images) => mail.open(str(accountId, 64), folderArg(folder), str(id, 200), images === true));
     handle("mail:mark", (_e, accountId, folder, ids, unread) => mail.mark(str(accountId, 64), folderArg(folder), idsArg(ids), unread === true));
+    handle("mail:star", (_e, accountId, folder, ids, starred) => mail.star(str(accountId, 64), folderArg(folder), idsArg(ids), starred === true));
     handle("mail:trash", (_e, accountId, folder, ids) => mail.trash(str(accountId, 64), folderArg(folder), idsArg(ids)));
     handle("mail:restore", (_e, accountId, ids) => mail.restore(str(accountId, 64), idsArg(ids)));
     handle("mail:delete-forever", async (e, accountId, folder, ids) => {

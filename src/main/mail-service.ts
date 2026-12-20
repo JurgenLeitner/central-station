@@ -7,7 +7,7 @@
 import {EventEmitter} from "node:events";
 
 import type {AddImapRequest, ImapSettings} from "../shared/ipc.js";
-import {FOLDERS, type AccountInfo, type ComposeData, type FolderCounts, type FolderId, type ListPage, type MessageDetail, type MessageSummary, OTHER_SECTIONS, type SectionDots, type SectionId, WEB_SERVICE_NAMES, type WebService} from "../shared/mail.js";
+import {FOLDERS, type AccountInfo, type AllFolderCounts, type ComposeData, type FilterId, type FolderId, type ListPage, type MessageDetail, type MessageSummary, OTHER_SECTIONS, type SectionDots, type SectionId, WEB_SERVICE_NAMES, type WebService} from "../shared/mail.js";
 import {AccountStore, newAccountId, sanitizeImapSettings, type AccountRecord, isGmailAccount} from "./accounts.js";
 import {HeaderCache, MessageCache} from "./cache.js";
 import {createLogger} from "./logger.js";
@@ -22,7 +22,7 @@ import type {Vault} from "./vault.js";
 
 const log = createLogger("mail");
 
-type Counts = Record<FolderId, FolderCounts>;
+type Counts = AllFolderCounts;
 
 export interface MailServiceDeps {
     accounts: AccountStore;
@@ -342,9 +342,9 @@ export class MailService extends EventEmitter {
         return items ? {items, next: null, total: null, fromCache: true} : null;
     }
 
-    async list(accountId: string, folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<ListPage> {
-        const page = await this.run(accountId, (p) => p.list(folder, cursor, query, section));
-        if (!cursor && !query.trim()) {
+    async list(accountId: string, folder: FolderId, cursor: string | null, query: string, section?: SectionId, filter: FilterId = "all"): Promise<ListPage> {
+        const page = await this.run(accountId, (p) => p.list(folder, cursor, query, section, filter));
+        if (!cursor && !query.trim() && filter === "all") {
             this.deps.headers.put(accountId, page.section ? `inbox:${page.section}` : folder, page.items);
             // The section has been looked at: its dot goes out.
             if (page.section && page.section !== "primary") this.emit("counts");
@@ -410,6 +410,13 @@ export class MailService extends EventEmitter {
         await this.run(accountId, (p) => p.setUnread(folder, ids, unread));
         this.deps.headers.patch(accountId, folder, ids, {unread});
         await this.refreshCounts(accountId);
+    }
+
+    async star(accountId: string, folder: FolderId, ids: string[], starred: boolean): Promise<void> {
+        await this.run(accountId, (p) => p.setStarred(folder, ids, starred));
+        // Without its star a message leaves the Starred folder.
+        this.deps.headers.patch(accountId, folder, ids, folder === "starred" && !starred ? {remove: true} : {starred});
+        if (folder !== "starred") this.emit("changed", {accountId, folder: "starred"});
     }
 
     async trash(accountId: string, folder: FolderId, ids: string[]): Promise<void> {

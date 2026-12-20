@@ -35,6 +35,7 @@ export const INVOKE_CHANNELS = [
     "mail:list",
     "mail:open",
     "mail:mark",
+    "mail:star",
     "mail:trash",
     "mail:restore",
     "mail:delete-forever",
@@ -118,13 +119,13 @@ export interface ShellToast {
 /** Ask the main window to show a folder (e.g. after clicking a notification). */
 export interface SelectRequest {
     accountId: string;
-    folder: "inbox" | "sent" | "drafts" | "trash";
+    folder: "inbox" | "sent" | "drafts" | "starred" | "trash";
 }
 
 /** A folder's contents changed; lists showing it should refresh. */
 export interface ChangedEvent {
     accountId: string;
-    folder: "inbox" | "sent" | "drafts" | "trash" | null;
+    folder: "inbox" | "sent" | "drafts" | "starred" | "trash" | null;
 }
 
 export interface StorageBreakdown {

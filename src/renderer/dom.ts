@@ -112,7 +112,7 @@ export const promptText = async (title: string, label: string, value: string, pl
 };
 
 /** Context menu at the pointer. */
-export const contextMenu = (x: number, y: number, items: Array<{label: string; run: () => void; danger?: boolean; disabled?: boolean} | "sep">): void => {
+export const contextMenu = (x: number, y: number, items: Array<{label: string; run: () => void; danger?: boolean; disabled?: boolean; checked?: boolean} | "sep">): void => {
     document.querySelector(".ctx-menu")?.remove();
     const menu = h(
         "div",
@@ -124,7 +124,8 @@ export const contextMenu = (x: number, y: number, items: Array<{label: string; r
                       "button",
                       {
                           class: `ctx-item ${it.danger ? "danger" : ""}`,
-                          role: "menuitem",
+                          role: it.checked === undefined ? "menuitem" : "menuitemradio",
+                          "aria-checked": it.checked === undefined ? undefined : String(it.checked),
                           disabled: !!it.disabled,
                           on: {
                               click: () => {

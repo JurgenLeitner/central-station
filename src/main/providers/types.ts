@@ -1,6 +1,6 @@
 /** What every mail provider (Gmail API, IMAP) offers the rest of the app. */
 
-import type {FolderCounts, FolderId, MessageSummary, OtherSection, SectionId} from "../../shared/mail.js";
+import type {AllFolderCounts, FilterId, FolderId, MessageSummary, OtherSection, SectionId} from "../../shared/mail.js";
 
 export interface RawPage {
     items: MessageSummary[];
@@ -28,14 +28,15 @@ export interface OutgoingMessage {
 export interface MailProvider {
     /** Check the connection and credentials. Throws AuthError when the user must sign in again. */
     verify(): Promise<void>;
-    counts(): Promise<Record<FolderId, FolderCounts>>;
-    /** `section` limits the Inbox to one Gmail section; ignored when searching and by servers without sections. */
-    list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage>;
+    counts(): Promise<AllFolderCounts>;
+    /** `filter` applies on top of everything else. `section` limits the Inbox to one Gmail section; ignored when searching and by servers without sections. */
+    list(folder: FolderId, cursor: string | null, query: string, section?: SectionId, filter?: FilterId): Promise<RawPage>;
     /** Gmail's inbox sections, or null when the server has none. */
     sections(): Promise<SectionState | null>;
     /** The complete message source (RFC 822). */
     fetchRaw(folder: FolderId, id: string): Promise<Buffer>;
     setUnread(folder: FolderId, ids: string[], unread: boolean): Promise<void>;
+    setStarred(folder: FolderId, ids: string[], starred: boolean): Promise<void>;
     trash(folder: FolderId, ids: string[]): Promise<void>;
     restore(ids: string[]): Promise<void>;
     deleteForever(folder: FolderId, ids: string[]): Promise<void>;

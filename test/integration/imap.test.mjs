@@ -131,6 +131,24 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
         assert.equal((await provider.counts()).inbox.unread, 2);
     });
 
+    test("stars, and filters by unread, read and starred", async () => {
+        const subjects = async (...a) => (await provider.list("inbox", null, ...a)).items.map((m) => m.subject);
+        const all = (await provider.list("inbox", null, "")).items;
+        const id = all.find((m) => m.subject === "Hello two").id;
+        assert.deepEqual(await subjects("", undefined, "starred"), []);
+        await provider.setStarred("inbox", [id], true);
+        assert.deepEqual(await subjects("", undefined, "starred"), ["Hello two"]);
+        assert.equal((await provider.list("inbox", null, "")).items.find((m) => m.id === id).starred, true);
+        assert.deepEqual(await subjects("", undefined, "unread"), ["Hello three", "Hello two"]);
+        assert.deepEqual(await subjects("", undefined, "read"), ["Hello one"]);
+        assert.deepEqual(await subjects("two", undefined, "unread"), ["Hello two"], "a filter also narrows a search");
+        assert.deepEqual(await subjects("two", undefined, "read"), []);
+        await provider.setStarred("inbox", [id], false);
+        assert.deepEqual(await subjects("", undefined, "starred"), []);
+        assert.equal((await provider.counts()).starred, undefined, "no Starred folder on an ordinary server");
+        await assert.rejects(provider.list("starred", null, ""), /Show in IMAP/);
+    });
+
     test("moves to Trash, restores and deletes forever", async () => {
         const page = await provider.list("inbox", null, "");
         const id = page.items.find((m) => m.subject === "Hello one").id;
@@ -203,7 +221,7 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
             secureConnection: true,
             credentials,
             plugins: ["IDLE", "SPECIAL-USE", "UIDPLUS", "MOVE", "ID", "ENABLE", "UNSELECT", "LITERALPLUS", "X-GM-EXT-1"],
-            storage: {INBOX: {messages: []}, "": {separator: "/", folders: {"[Gmail]": {flags: ["\\Noselect"], folders: {"Sent Mail": special("\\Sent"), Drafts: special("\\Drafts"), Trash: special("\\Trash")}}}}},
+            storage: {INBOX: {messages: []}, "": {separator: "/", folders: {"[Gmail]": {flags: ["\\Noselect"], folders: {"Sent Mail": special("\\Sent"), Drafts: special("\\Drafts"), Starred: {"special-use": "\\Flagged", messages: [{raw: msg("Ann <ann@example.com>", "Keep this", "x"), flags: ["\\Flagged"]}]}, Trash: special("\\Trash")}}}}},
         });
         const port = await new Promise((resolve) => gm.listen(0, "127.0.0.1", () => resolve(gm.server.address().port)));
         const p = new ImapProvider("acc4", "testuser@example.com", "", {...settings, imapPort: port, saveSent: false}, "testpass");
@@ -212,6 +230,8 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
             const moves = [];
             const move = c.messageMove.bind(c);
             c.messageMove = (range, to, o) => (moves.push(to), move(range, to, o));
+            assert.equal((await p.counts()).starred.total, 1);
+            assert.deepEqual((await p.list("starred", null, "")).items.map((m) => [m.subject, m.folder, m.starred]), [["Keep this", "starred", true]]);
             const raw = Buffer.from(msg("Test <testuser@example.com>", "Draft", "Text"));
             const first = await p.saveDraft(raw, null);
             const second = await p.saveDraft(raw, first);
@@ -260,6 +280,14 @@ if (!process.env["CS_IMAP_TEST_CHILD"]) {
             assert.deepEqual(subjects(primary), ["Personal 2", "Personal 1"]);
             assert.deepEqual(subjects(await p.list("inbox", null, "", "promotions")), ["Sale"]);
             assert.deepEqual(subjects(await p.list("inbox", null, "", "forums")), []);
+            assert.deepEqual(subjects(await p.list("inbox", null, "", "primary", "unread")), ["Personal 2"], "a filter stays within the section");
+            assert.deepEqual(subjects(await p.list("inbox", null, "", "promotions", "read")), []);
+
+            const read1 = await p.list("inbox", null, "", "updates", "read");
+            assert.equal(read1.items.length, 50);
+            await p.setUnread("inbox", [read1.items[0].id], true); // must not make paging skip anything
+            assert.deepEqual(subjects(await p.list("inbox", read1.next, "", "updates", "read")), Array.from({length: 10}, (_, i) => `Update ${10 - i}`));
+            await p.setUnread("inbox", [read1.items[0].id], false);
 
             const one = await p.list("inbox", null, "", "updates");
             assert.equal(one.items.length, 50);

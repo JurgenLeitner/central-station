@@ -13,6 +13,7 @@ First release.
 - Attachment preview from Calyx, in its own window or in the preview column.
 - Pictures sent inside a message always show; linked ones, backgrounds included, are blocked until allowed and then fetched without cookies; trusted senders.
 - Right-click menu for copy, paste, links and pictures. Spell checking in English, Russian, French, Spanish and German.
+- Stars on every row, a filter for unread, read and starred messages, and a Starred folder for Gmail.
 - A delete icon on every row, and dates next to "Yesterday" and weekdays.
 - Six themes (Porcelain by default) plus accent colours, density and list styles.
 - Tray with unread count, notifications, start at login, shortcuts, `mailto:` handling.

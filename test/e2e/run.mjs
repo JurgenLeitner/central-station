@@ -62,7 +62,15 @@ const gmailLike = withSections(
                     {raw: filed("forums", msg("Example List <list@example.com>", "Re: Meeting notes", "Notes")), flags: ["\\Seen"]},
                 ],
             },
-            "": {separator: "/", folders: {Sent: {"special-use": "\\Sent", messages: []}, Drafts: {"special-use": "\\Drafts", messages: []}, Trash: {"special-use": "\\Trash", messages: []}}},
+            "": {
+                separator: "/",
+                folders: {
+                    Sent: {"special-use": "\\Sent", messages: []},
+                    Drafts: {"special-use": "\\Drafts", messages: []},
+                    Starred: {"special-use": "\\Flagged", messages: [{raw: msg("Erin Example <erin@example.com>", "Flight tickets", "Keep"), flags: ["\\Seen", "\\Flagged"]}]},
+                    Trash: {"special-use": "\\Trash", messages: []},
+                },
+            },
         },
     }),
 );
@@ -503,6 +511,58 @@ try {
         await tab("Social").click();
         await shell.waitForSelector(".msg:has-text('new follower')");
         assert.equal(await shell.locator(".search input").inputValue(), "");
+    });
+
+    await check("stars on rows, the filter button, and a Starred folder above Trash", async () => {
+        const subjects = () => shell.locator(".msg .m-subject").allInnerTexts();
+        const filter = async (name) => {
+            await shell.locator("#filter-btn").click();
+            await shell.locator(".ctx-item[role=menuitemradio]", {hasText: new RegExp(`^${name}$`)}).click();
+        };
+        const plain = shell.locator(".acct", {hasText: "testuser@example.com"});
+        assert.ok(!(await plain.locator(".folder .label").allInnerTexts()).includes("Starred"), "only where the server has such a folder");
+        const acct = shell.locator(".acct", {hasText: "dana@example.org"});
+        assert.deepEqual(await acct.locator(".folder .label").allInnerTexts(), ["Inbox", "Sent", "Drafts", "Starred", "Trash"]);
+
+        await plain.locator(".folder", {hasText: "Inbox"}).click();
+        const row = shell.locator(".msg", {hasText: "Welcome aboard"});
+        await row.waitFor();
+        const total = await shell.locator(".msg").count();
+        await row.locator(".m-star").click();
+        await row.locator(".m-star.on").waitFor();
+        assert.equal(await shell.locator(".msg[aria-selected=true]").count(), 0, "the star does not open the message");
+        await filter("Starred");
+        await shell.waitForFunction(() => document.querySelectorAll(".msg").length === 1);
+        assert.deepEqual(await subjects(), ["Welcome aboard"]);
+        assert.equal((await shell.locator("#filter-btn").innerText()).trim(), "Starred");
+        await shell.screenshot({path: path.join(out, "filter.png")});
+        await filter("All");
+        await shell.waitForFunction((n) => document.querySelectorAll(".msg").length === n, total);
+
+        // Reading a message must not make it vanish from "Unread" while it is open.
+        await shell.evaluate(async () => {
+            const a = (await window.cs.invoke("accounts:list")).find((x) => x.email === "testuser@example.com");
+            const m = (await window.cs.invoke("mail:list", a.id, "inbox", null, "", false, null)).items.find((x) => x.subject === "Lunch on Friday?");
+            await window.cs.invoke("mail:mark", a.id, "inbox", [m.id], true);
+        });
+        await filter("Unread");
+        await shell.locator(".msg", {hasText: "Lunch on Friday?"}).click();
+        await shell.locator(".msg:not(.unread)", {hasText: "Lunch on Friday?"}).waitFor();
+        await shell.locator(".list-title .icon-btn[title='Check for new mail']").click();
+        await sleep(1500);
+        assert.ok((await subjects()).includes("Lunch on Friday?"));
+        assert.equal(await shell.locator(".reader-subject").innerText(), "Lunch on Friday?");
+
+        await acct.locator(".folder", {hasText: "Starred"}).click();
+        await shell.waitForSelector(".msg:has-text('Flight tickets')");
+        assert.equal(await shell.locator("#filter-btn").innerText(), "", "another folder starts unfiltered");
+        await shell.locator("#filter-btn").click();
+        assert.deepEqual(await shell.locator(".ctx-item").allInnerTexts(), ["All", "Unread", "Read"]);
+        await shell.screenshot({path: path.join(out, "starred.png")});
+        await shell.keyboard.press("Escape");
+        await shell.locator(".msg .m-star").click();
+        await shell.waitForSelector(".msg", {state: "detached"});
+        await shell.locator(".list-note", {hasText: "Starred is empty."}).waitFor();
     });
 
     await check("no errors in the app pages", async () => {

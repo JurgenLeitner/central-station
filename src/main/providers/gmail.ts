@@ -3,7 +3,7 @@
  * refresh token to get short-lived access tokens. Nothing is stored here.
  */
 
-import {OTHER_SECTIONS, type FolderCounts, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
+import {OTHER_SECTIONS, type AllFolderCounts, type FilterId, type FolderId, type MessageSummary, type OtherSection, type SectionId} from "../../shared/mail.js";
 import {decodeEntities, parseAddressHeader} from "../addresses.js";
 import {createLogger} from "../logger.js";
 import {refreshAccessToken} from "../oauth.js";
@@ -15,7 +15,7 @@ const log = createLogger("gmail");
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 const PAGE_SIZE = 50;
 
-export const LABEL: Record<FolderId, string> = {inbox: "INBOX", sent: "SENT", drafts: "DRAFT", trash: "TRASH"};
+export const LABEL: Record<FolderId, string> = {inbox: "INBOX", sent: "SENT", drafts: "DRAFT", starred: "STARRED", trash: "TRASH"};
 
 const SECTION_LABEL: Record<OtherSection, string> = {promotions: "CATEGORY_PROMOTIONS", social: "CATEGORY_SOCIAL", updates: "CATEGORY_UPDATES", forums: "CATEGORY_FORUMS"};
 /** Primary is whatever is in none of the other sections, so no message can go missing. */
@@ -144,14 +144,14 @@ export class GmailProvider implements MailProvider {
         return p.emailAddress;
     }
 
-    async counts(): Promise<Record<FolderId, FolderCounts>> {
+    async counts(): Promise<AllFolderCounts> {
         const entries = await Promise.all(
             (Object.keys(LABEL) as FolderId[]).map(async (f) => {
                 const l = await this.api<{messagesTotal?: number; messagesUnread?: number}>(`/labels/${LABEL[f]}`);
                 return [f, {unread: l.messagesUnread ?? 0, total: l.messagesTotal ?? 0}] as const;
             }),
         );
-        return Object.fromEntries(entries) as Record<FolderId, FolderCounts>;
+        return Object.fromEntries(entries) as AllFolderCounts;
     }
 
     private async summaries(ids: string[], folder: FolderId): Promise<MessageSummary[]> {
@@ -167,14 +167,19 @@ export class GmailProvider implements MailProvider {
         return list.filter((m): m is GmailMessage => !!m).map((m) => summaryFromGmail(m, this.accountId, folder));
     }
 
-    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId): Promise<RawPage> {
+    async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId, filter: FilterId = "all"): Promise<RawPage> {
         const params = new URLSearchParams({labelIds: LABEL[folder], maxResults: String(PAGE_SIZE)});
         if (folder === "trash") params.set("includeSpamTrash", "true");
         if (cursor) params.set("pageToken", cursor);
         const limit = folder === "inbox" && !query.trim() ? section : undefined;
-        if (query.trim()) params.set("q", query.trim());
-        else if (limit === "primary") params.set("q", PRIMARY_QUERY);
+        let q = query.trim();
+        if (limit === "primary") q = PRIMARY_QUERY;
         else if (limit) params.append("labelIds", SECTION_LABEL[limit]);
+        if (filter === "unread") params.append("labelIds", "UNREAD");
+        else if (filter === "starred" && folder !== "starred") params.append("labelIds", "STARRED");
+        // There is no label for "read". The brackets keep an OR in the user's search together.
+        else if (filter === "read") q = q ? `(${q}) is:read` : "is:read";
+        if (q) params.set("q", q);
         const r = await this.api<{messages?: Array<{id: string}>; nextPageToken?: string; resultSizeEstimate?: number}>(`/messages?${params}`);
         const items = await this.summaries((r.messages ?? []).map((m) => m.id), folder);
         return {items, next: r.nextPageToken ?? null, total: null, ...(limit ? {section: limit} : {})};
@@ -208,6 +213,11 @@ export class GmailProvider implements MailProvider {
     async setUnread(_folder: FolderId, ids: string[], unread: boolean): Promise<void> {
         if (!ids.length) return;
         await this.api("/messages/batchModify", {method: "POST", body: JSON.stringify({ids, ...(unread ? {addLabelIds: ["UNREAD"]} : {removeLabelIds: ["UNREAD"]})})});
+    }
+
+    async setStarred(_folder: FolderId, ids: string[], starred: boolean): Promise<void> {
+        if (!ids.length) return;
+        await this.api("/messages/batchModify", {method: "POST", body: JSON.stringify({ids, ...(starred ? {addLabelIds: ["STARRED"]} : {removeLabelIds: ["STARRED"]})})});
     }
 
     async trash(folder: FolderId, ids: string[]): Promise<void> {

@@ -258,6 +258,9 @@ test("Gmail provider talks to the API with a renewed token", async () => {
     await g.setUnread("inbox", ["m1"], false);
     const mod = calls.find((x) => x.url.endsWith("/batchModify"));
     assert.deepEqual(JSON.parse(mod.body), {ids: ["m1"], removeLabelIds: ["UNREAD"]});
+    await g.setStarred("inbox", ["m1"], true);
+    await g.setStarred("starred", ["m1"], false);
+    assert.deepEqual(calls.filter((x) => x.url.endsWith("/batchModify")).slice(1).map((x) => JSON.parse(x.body)), [{ids: ["m1"], addLabelIds: ["STARRED"]}, {ids: ["m1"], removeLabelIds: ["STARRED"]}]);
     await g.send({raw: Buffer.from("raw"), recipients: ["a@b.c"], from: "me@gmail.com"});
     assert.equal(JSON.parse(calls.find((x) => x.url.endsWith("/messages/send")).body).raw, Buffer.from("raw").toString("base64url"));
     const polled = await g.poll();
@@ -440,6 +443,11 @@ test("Gmail API: sections use the category labels and Primary is everything else
     assert.deepEqual(await ids("", "promotions"), ["m3"]);
     await ids("invoice", "primary");
     assert.equal(asked.at(-1), "invoice", "a search covers the whole Inbox");
+    assert.deepEqual(await ids("", undefined, "unread"), ["m3", "m2"]);
+    assert.deepEqual(await ids("", "promotions", "unread"), ["m3"]);
+    assert.deepEqual(await ids("", undefined, "starred"), []);
+    await ids("invoice OR bill", "primary", "read");
+    assert.equal(asked.at(-1), "(invoice OR bill) is:read");
     assert.deepEqual(await g.sections(), {primaryUnread: 1, others: {promotions: {newest: "m3", unread: true}, updates: {newest: "m1", unread: false}}});
 });
 
@@ -468,6 +476,26 @@ test("only Primary notifies; another section gets a dot until it is opened", asy
     await svc.list("a", "inbox", null, "", "promotions");
     assert.deepEqual(svc.allSections(), {a: {promotions: false}});
     assert.deepEqual(svc.cachedList("a", "inbox", "promotions").items, [sale]);
+});
+
+test("stars update the saved list; filtered lists are never saved as the folder", async () => {
+    const puts = [];
+    const patches = [];
+    const headers = {get: () => null, put: (...a) => puts.push(a), patch: (...a) => patches.push(a.slice(1))};
+    const svc = new MailService({accounts: {get: () => ({id: "a", kind: "gmail"})}, headers});
+    const asked = [];
+    svc.run = async (_id, fn) => fn({setStarred: async (...a) => void asked.push(a), list: async () => ({items: [], next: null, total: 0})});
+    const changed = [];
+    svc.on("changed", (e) => changed.push(e.folder));
+    await svc.star("a", "inbox", ["1"], true);
+    await svc.star("a", "starred", ["2"], false);
+    assert.deepEqual(asked, [["inbox", ["1"], true], ["starred", ["2"], false]]);
+    assert.deepEqual(patches, [["inbox", ["1"], {starred: true}], ["starred", ["2"], {remove: true}]]);
+    assert.deepEqual(changed, ["starred"]);
+    await svc.list("a", "inbox", null, "", undefined, "unread");
+    assert.equal(puts.length, 0);
+    await svc.list("a", "inbox", null, "", undefined, "all");
+    assert.equal(puts.length, 1);
 });
 
 test("pictures sent inside a message show, however the sender wrote the reference", async () => {

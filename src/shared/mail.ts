@@ -3,10 +3,16 @@
  * Nothing here is persisted except through the header cache (encrypted).
  */
 
-export const FOLDERS = ["inbox", "sent", "drafts", "trash"] as const;
+/** "starred" exists only where the server has such a folder (Gmail). */
+export const FOLDERS = ["inbox", "sent", "drafts", "starred", "trash"] as const;
 export type FolderId = (typeof FOLDERS)[number];
 
-export const FOLDER_LABELS: Record<FolderId, string> = {inbox: "Inbox", sent: "Sent", drafts: "Drafts", trash: "Trash"};
+export const FOLDER_LABELS: Record<FolderId, string> = {inbox: "Inbox", sent: "Sent", drafts: "Drafts", starred: "Starred", trash: "Trash"};
+
+/** The filter button beside the search box. */
+export const FILTERS = ["all", "unread", "read", "starred"] as const;
+export type FilterId = (typeof FILTERS)[number];
+export const FILTER_LABELS: Record<FilterId, string> = {all: "All", unread: "Unread", read: "Read", starred: "Starred"};
 
 /** Gmail's inbox sections. Primary is everything Gmail did not put in one of the others. */
 export const SECTIONS = ["primary", "promotions", "social", "updates", "forums"] as const;
@@ -53,6 +59,8 @@ export interface FolderCounts {
     unread: number;
     total: number;
 }
+/** `starred` is missing when the server has no Starred folder. */
+export type AllFolderCounts = Record<Exclude<FolderId, "starred">, FolderCounts> & {starred?: FolderCounts};
 
 export interface MessageSummary {
     /** Provider-specific id, opaque to the UI. */

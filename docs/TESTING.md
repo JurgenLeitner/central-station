@@ -24,6 +24,7 @@ These need real accounts, so only the owner can do them, on their own computer. 
 - [ ] Optional, Advanced: Google sign-in with your own client.
 - [ ] Send a message with someone in **Bcc**: it arrives, and the other recipients cannot see the Bcc address.
 - [ ] Reply: the answer lands in the same conversation on gmail.com.
+- [ ] Star a message here: it is starred on gmail.com, and in **Starred**. Take the star off in either place.
 - [ ] Delete and restore: the message is back in the **Inbox**.
 - [ ] Draft: save, reopen, send; it leaves Drafts. Delete forever and empty Trash.
 - [ ] Attachments, search, new-mail notification.
