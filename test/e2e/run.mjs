@@ -363,7 +363,7 @@ try {
         // This is the real clipboard: put back what was on it afterwards.
         await app.evaluate(async ({clipboard, ClipboardItem}) => {
             const copy = async (item) => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async (t) => [t, await item.getType(t)]))));
-            globalThis.savedClipboard = await Promise.all((await clipboard.read()).map(copy));
+            globalThis.savedClipboard = await Promise.all((await clipboard.read()).filter((item) => item.types.length).map(copy)); // an empty clipboard has an item without types
             await clipboard.writeText("pasted words");
         });
         await shell.locator(".msg", {hasText: "Quarterly report"}).click();
@@ -383,7 +383,8 @@ try {
         await editor.click();
         await compose.keyboard.type("helllo ");
         let menu = {};
-        for (let i = 0; i < 20 && !("hello" in menu); i++) {
+        // Linux downloads the dictionary first.
+        for (let i = 0; i < 60 && !("hello" in menu); i++) {
             await sleep(300);
             await editor.click({button: "right", position: {x: 22, y: 22}});
             menu = await labels();
