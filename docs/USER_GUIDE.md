@@ -40,7 +40,7 @@ Click an attachment name to preview it in its own window, or the download arrow 
 
 **Write** opens a new message from the selected account. Change the sender with **From**. **Cc** and **Bcc** show extra fields. Use the toolbar for bold, italics, lists, quotes and links, or switch to **Plain text**. Attach with the paperclip or by dropping files on the window. Ctrl+Enter sends, Ctrl+S saves a draft (drafts are also saved automatically). Closing a changed message asks whether to keep it as a draft. Signatures are set per account (Settings > Accounts > Edit).
 
-Spelling mistakes are underlined; right-click a word for suggestions or to add it to the dictionary. English is always checked. Add Russian, French, Spanish or German in the right-click menu under **Spelling**, or in Settings > Privacy & security. A dictionary your system does not have is downloaded once from Google's servers; your text never leaves the computer.
+On Linux, spell checking is off until you turn it on in Settings > Privacy & security, because its dictionaries have to be downloaded. Spelling mistakes are underlined; right-click a word for suggestions or to add it to the dictionary. English is always checked. Add Russian, French, Spanish or German in the right-click menu under **Spelling**, or in Settings > Privacy & security. A dictionary your system does not have is downloaded once from Google's servers; your text never leaves the computer.
 
 ## Trash
 

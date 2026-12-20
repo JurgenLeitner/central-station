@@ -393,6 +393,8 @@ try {
         for (let i = 0; i < 20 && !/attached/.test(await clipboard()); i++) await sleep(100);
         assert.equal((await clipboard()).trim(), "attached");
 
+        // Off by default on Linux, where the dictionary has to be downloaded: switch it on as a user would.
+        await shell.evaluate(() => window.cs.invoke("prefs:set", {privacy: {spellcheck: true}}));
         const opened = app.waitForEvent("window");
         await shell.locator("button", {hasText: /^Write$/}).click();
         const compose = await opened;
