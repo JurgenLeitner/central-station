@@ -56,6 +56,6 @@ Settings > Appearance: system, light or dark mode, a light and a dark theme, acc
 
 ## Tray, start-up and updates
 
-Settings > Window & startup: tray icon, keep running when closed, start at login, desktop and launcher shortcuts. On Windows, a window kept running when closed is minimised, so its taskbar icon stays with its running line; quit from the tray icon's menu. On Linux it hides in the tray.
+Settings > Window & startup: tray icon, keep running when closed, start at login, desktop and launcher shortcuts. With "Keep running when closed" on, the X button hides the window in the tray, and the app keeps checking for mail; click the tray icon to bring it back, and choose Quit in the tray icon's menu to close it completely. The minimise button keeps the window on the taskbar, with its running line. On Linux, "Minimise to the tray" can make minimising hide the window too.
 
 If Gmail (Google sign-in) says that Google asked to slow down, the app waits and tries again by itself for up to a minute. Settings > About & updates: check at start (on by default), check now, skipped version.

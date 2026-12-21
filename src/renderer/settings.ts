@@ -473,9 +473,7 @@ export class SettingsPanel {
                 this.row("Show tray icon", "Quick access to Central Station from the system tray.", this.toggle("tray", t.enabled, (v) => void this.set({tray: {enabled: v}}))),
                 this.row(
                     "Keep running when closed",
-                    linux
-                        ? "Closing the window hides it in the tray instead of quitting, so new mail is still noticed. Quit from the tray icon's menu."
-                        : "Closing the window minimises it instead of quitting, so new mail is still noticed. Its taskbar icon stays, with the line that shows it is running. Quit from the tray icon's menu.",
+                    "The X button hides the window in the tray instead of quitting, so new mail is still noticed. Click the tray icon to bring it back; quit from the tray icon's menu. The minimise button keeps the window on the taskbar.",
                     this.toggle("close-tray", t.closeToTray, (v) => void this.set({tray: {closeToTray: v}}), !t.enabled),
                 ),
                 ...(linux ? [this.row("Minimise to the tray", "Minimising hides the window. Click the tray icon to bring it back.", this.toggle("min-tray", t.minimizeToTray, (v) => void this.set({tray: {minimizeToTray: v}}), !t.enabled))] : []),
@@ -485,8 +483,8 @@ export class SettingsPanel {
                 "Startup",
                 this.row("Launch at login", this.info.packaged ? "Start Central Station when you sign in to your computer." : "Available in the installed app only.", this.toggle("login", this.prefs.startup.launchAtLogin, (v) => void this.set({startup: {launchAtLogin: v}}), !this.info.packaged)),
                 this.row(
-                    linux ? "Start hidden in the tray" : "Start minimised",
-                    linux ? "When launched at login, start hidden in the tray." : "When launched at login, start minimised on the taskbar.",
+                    "Start hidden in the tray",
+                    "When launched at login, start hidden in the tray.",
                     this.toggle("start-min", t.startMinimized, (v) => void this.set({tray: {startMinimized: v}}), !t.enabled),
                 ),
             ),

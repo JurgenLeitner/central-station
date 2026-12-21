@@ -23,10 +23,12 @@ const reportHoveredLinks = (wc: Electron.WebContents): void => {
 };
 
 /**
- * Windows and macOS keep a running app on the taskbar: "to the tray" minimises there, so the icon keeps its
- * running line. Linux window managers (Hyprland and other tiling ones) often cannot minimise, so the window hides.
+ * The minimise button: on Windows and macOS always a normal minimise, so the taskbar icon keeps its running
+ * line. Linux window managers (Hyprland and other tiling ones) often cannot minimise, so there it can hide
+ * the window in the tray instead ("Minimise to the tray"). The X button with "Keep running when closed"
+ * hides the window in the tray everywhere, like other apps that live in the tray.
  */
-export const trayHides = (): boolean => process.platform === "linux";
+export const minimiseCanHide = (): boolean => process.platform === "linux";
 
 export const preloadPath = (): string => path.join(__dirname, "..", "preload", "shell.js");
 
@@ -92,9 +94,8 @@ export class MainWindow {
             this.win.webContents.setZoomFactor(deps.prefs.get().appearance.uiScale);
         });
         this.win.once("ready-to-show", () => {
+            // Started at login "in the tray": stays hidden there until its icon is clicked.
             if (!(prefs.tray.enabled && prefs.tray.startMinimized && process.argv.includes("--cs-autostart"))) this.win.show();
-            // Started at login "in the tray": on the taskbar too, minimised, except where the window hides.
-            else if (!trayHides()) this.win.minimize();
         });
     }
 
@@ -127,14 +128,13 @@ export class MainWindow {
         w.on("unmaximize", () => this.persistBounds());
         w.on("minimize", () => {
             const prefs = this.deps.prefs.get();
-            if (trayHides() && prefs.tray.enabled && prefs.tray.minimizeToTray && this.deps.trayActive()) w.hide();
+            if (minimiseCanHide() && prefs.tray.enabled && prefs.tray.minimizeToTray && this.deps.trayActive()) w.hide();
         });
         w.on("close", (e) => {
             const prefs = this.deps.prefs.get();
             if (!this.quitting && prefs.tray.enabled && prefs.tray.closeToTray && this.deps.trayActive()) {
                 e.preventDefault();
-                if (trayHides()) w.hide();
-                else w.minimize();
+                w.hide();
             }
         });
         reportHoveredLinks(w.webContents);

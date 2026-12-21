@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2
+
+- The X button with "Keep running when closed" hides the window in the tray again, as in 1.0.0, instead of minimising it (in 1.0.1 it did the same as the minimise button). The minimise button keeps the window on the taskbar. Quit from the tray icon's menu. "Start hidden in the tray" also hides the window again.
+
 ## 1.0.1
 
 - Gmail with Google sign-in no longer runs into Google's "Quota exceeded" limit when you click quickly or delete messages one after another. Messages already listed are remembered and kept current through Gmail's change history (also for reading and starring on another device), so reloading a list costs a few requests instead of about fifty. Deleting, marking and starring change the rows in place; the list is topped up once when you pause, or straight away when only a few rows are left, and the counts are fetched once after the pause. If Google still asks to slow down, the app waits and tries again for up to a minute and says so, instead of showing an error.

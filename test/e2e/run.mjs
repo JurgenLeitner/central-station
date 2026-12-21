@@ -705,7 +705,7 @@ try {
         assert.match(html, /<div class="cs-body"[^>]*style="font-family: 'Albert Sans', Arial, sans-serif; font-size: 12pt">.*In Albert Sans\./s);
     });
 
-    await check("in the tray, the window minimises (Windows) or hides (Linux) instead of closing", async () => {
+    await check("X hides the window in the tray; minimise keeps it on the taskbar (Windows)", async () => {
         await shell.evaluate(() => window.cs.invoke("prefs:set", {tray: {enabled: true, closeToTray: true, minimizeToTray: true}}));
         const r = await app.evaluate(async ({BrowserWindow}) => {
             const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes("/renderer/index.html"));
@@ -714,16 +714,21 @@ try {
             }};
             w.emit("close", e);
             await new Promise((r) => setTimeout(r, 800));
-            const after = {prevented: e.prevented, visible: w.isVisible(), minimized: w.isMinimized()};
+            const closed = {prevented: e.prevented, visible: w.isVisible(), minimized: w.isMinimized()};
+            w.show();
+            await new Promise((r) => setTimeout(r, 500));
+            w.minimize();
+            await new Promise((r) => setTimeout(r, 800));
+            const minimised = {visible: w.isVisible(), minimized: w.isMinimized()};
             w.restore();
             w.show();
             await new Promise((r) => setTimeout(r, 500));
-            return after;
+            return {...closed, minimised};
         });
         if (!r.prevented) return console.log("       (no tray on this desktop: nothing to check)");
         // Electron calls a minimised window "not visible" on Windows; a hidden one is not minimised.
-        if (process.platform === "linux") assert.equal(r.visible, false);
-        else assert.equal(r.minimized, true, `minimised, so it stays on the taskbar: ${JSON.stringify(r)}`);
+        assert.deepEqual([r.visible, r.minimized], [false, false], `X hides it in the tray: ${JSON.stringify(r)}`);
+        if (process.platform !== "linux") assert.equal(r.minimised.minimized, true, `minimise keeps it on the taskbar: ${JSON.stringify(r)}`);
         await shell.evaluate(() => window.cs.invoke("prefs:set", {tray: {closeToTray: false, minimizeToTray: false}}));
     });
 
