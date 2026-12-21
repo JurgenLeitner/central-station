@@ -15,6 +15,19 @@ import {devToolsAllowed} from "./security.js";
 
 const log = createLogger("window");
 
+/** Tell the page which link the mouse is over (also inside message bodies, which run no scripts), so it can say where it goes. */
+const reportHoveredLinks = (wc: Electron.WebContents): void => {
+    wc.on("update-target-url", (_e, url) => {
+        if (!wc.isDestroyed()) wc.send("link:hover", /^(https?|mailto):/i.test(url) ? url : "");
+    });
+};
+
+/**
+ * Windows and macOS keep a running app on the taskbar: "to the tray" minimises there, so the icon keeps its
+ * running line. Linux window managers (Hyprland and other tiling ones) often cannot minimise, so the window hides.
+ */
+export const trayHides = (): boolean => process.platform === "linux";
+
 export const preloadPath = (): string => path.join(__dirname, "..", "preload", "shell.js");
 
 const appWebPreferences = (): Electron.WebPreferences => ({
@@ -80,6 +93,8 @@ export class MainWindow {
         });
         this.win.once("ready-to-show", () => {
             if (!(prefs.tray.enabled && prefs.tray.startMinimized && process.argv.includes("--cs-autostart"))) this.win.show();
+            // Started at login "in the tray": on the taskbar too, minimised, except where the window hides.
+            else if (!trayHides()) this.win.minimize();
         });
     }
 
@@ -112,15 +127,17 @@ export class MainWindow {
         w.on("unmaximize", () => this.persistBounds());
         w.on("minimize", () => {
             const prefs = this.deps.prefs.get();
-            if (prefs.tray.enabled && prefs.tray.minimizeToTray && this.deps.trayActive()) w.hide();
+            if (trayHides() && prefs.tray.enabled && prefs.tray.minimizeToTray && this.deps.trayActive()) w.hide();
         });
         w.on("close", (e) => {
             const prefs = this.deps.prefs.get();
             if (!this.quitting && prefs.tray.enabled && prefs.tray.closeToTray && this.deps.trayActive()) {
                 e.preventDefault();
-                w.hide();
+                if (trayHides()) w.hide();
+                else w.minimize();
             }
         });
+        reportHoveredLinks(w.webContents);
         w.webContents.on("before-input-event", (e, input) => this.handleShortcut(e, input));
         w.webContents.on("render-process-gone", (_e, details) => {
             log.error("app renderer gone", details.reason);
@@ -239,6 +256,7 @@ export class SecondaryWindows {
         const entry = {kind, win, data, dirty: false};
         this.windows.set(id, entry);
         win.on("page-title-updated", (e) => e.preventDefault());
+        if (kind === "message") reportHoveredLinks(win.webContents);
         win.webContents.on("before-input-event", (e, input) => {
             if (input.type !== "keyDown") return;
             const mod = input.control || input.meta;

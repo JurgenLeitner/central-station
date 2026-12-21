@@ -44,6 +44,9 @@ export interface NewMail {
 /** Google shows app passwords in groups of four; the spaces are not part of them. */
 const cleanPassword = (s: ImapSettings, password: string): string => (isGoogleHost(s.imapHost) ? password.replace(/\s/g, "") : password);
 
+/** After deletes, marks and stars, counts and sections are fetched once, when the clicking stops. */
+export const COUNTS_PAUSE_MS = 2500;
+
 export class MailService extends EventEmitter {
     private readonly providers = new Map<string, MailProvider>();
     private readonly status = new Map<string, {status: AccountInfo["status"]; detail: string}>();
@@ -55,6 +58,9 @@ export class MailService extends EventEmitter {
     readonly messages = new MessageCache();
     private timer: NodeJS.Timeout | null = null;
     private polling = false;
+    private readonly countTimers = new Map<string, NodeJS.Timeout>();
+    /** Requests waiting because the provider asked to slow down, per account. */
+    private readonly slow = new Map<string, number>();
 
     constructor(private readonly deps: MailServiceDeps) {
         super();
@@ -75,6 +81,8 @@ export class MailService extends EventEmitter {
     stop(): void {
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
+        for (const t of this.countTimers.values()) clearTimeout(t);
+        this.countTimers.clear();
         for (const p of this.providers.values()) void p.close();
         this.providers.clear();
         this.deps.headers.flush();
@@ -144,6 +152,13 @@ export class MailService extends EventEmitter {
             throw new AuthError("Sign in again to use this account.");
         }
         const np = this.makeProvider(a, secret);
+        if (np instanceof GmailProvider) {
+            np.onSlowDown = (on) => {
+                const n = (this.slow.get(id) ?? 0) + (on ? 1 : -1);
+                this.slow.set(id, Math.max(0, n));
+                if (on && n === 1) this.emit("notice", `${a.email}: Google asked to slow down. Retrying…`);
+            };
+        }
         np.onChange = (folder) => {
             void this.refreshCounts(id);
             this.emit("changed", {accountId: id, folder});
@@ -406,16 +421,43 @@ export class MailService extends EventEmitter {
         for (const f of folders) this.emit("changed", {accountId, folder: f});
     }
 
+    /** Fetch counts and sections once the actions stop for a moment, instead of after every one. */
+    private countsSoon(accountId: string): void {
+        const t = this.countTimers.get(accountId);
+        if (t) clearTimeout(t);
+        this.countTimers.set(
+            accountId,
+            setTimeout(() => {
+                this.countTimers.delete(accountId);
+                void this.refreshCounts(accountId);
+            }, COUNTS_PAUSE_MS),
+        );
+    }
+
+    /**
+     * Windows showing `folder` drop these messages from their list (and top it up later themselves);
+     * other folders they went to are listed afresh when opened.
+     */
+    private removed(accountId: string, folder: FolderId, ids: string[], also: FolderId[]): void {
+        this.emit("changed", {accountId, folder, removed: ids});
+        for (const f of also) this.emit("changed", {accountId, folder: f});
+        this.countsSoon(accountId);
+    }
+
     async mark(accountId: string, folder: FolderId, ids: string[], unread: boolean): Promise<void> {
         await this.run(accountId, (p) => p.setUnread(folder, ids, unread));
         this.deps.headers.patch(accountId, folder, ids, {unread});
-        await this.refreshCounts(accountId);
+        this.emit("changed", {accountId, folder, updated: {ids, unread}});
+        this.countsSoon(accountId);
     }
 
     async star(accountId: string, folder: FolderId, ids: string[], starred: boolean): Promise<void> {
         await this.run(accountId, (p) => p.setStarred(folder, ids, starred));
         // Without its star a message leaves the Starred folder.
-        this.deps.headers.patch(accountId, folder, ids, folder === "starred" && !starred ? {remove: true} : {starred});
+        const leaves = folder === "starred" && !starred;
+        this.deps.headers.patch(accountId, folder, ids, leaves ? {remove: true} : {starred});
+        if (leaves) this.emit("changed", {accountId, folder, removed: ids});
+        else this.emit("changed", {accountId, folder, updated: {ids, starred}});
         if (folder !== "starred") this.emit("changed", {accountId, folder: "starred"});
     }
 
@@ -423,20 +465,20 @@ export class MailService extends EventEmitter {
         await this.run(accountId, (p) => p.trash(folder, ids));
         this.deps.headers.patch(accountId, folder, ids, {remove: true});
         for (const id of ids) this.messages.drop(MessageCache.key(accountId, folder, id));
-        await this.after(accountId, [folder, "trash"]);
+        this.removed(accountId, folder, ids, ["trash"]);
     }
 
     async restore(accountId: string, ids: string[]): Promise<void> {
         await this.run(accountId, (p) => p.restore(ids));
         this.deps.headers.patch(accountId, "trash", ids, {remove: true});
-        await this.after(accountId, ["trash", "inbox"]);
+        this.removed(accountId, "trash", ids, ["inbox"]);
     }
 
     async deleteForever(accountId: string, folder: FolderId, ids: string[]): Promise<void> {
         await this.run(accountId, (p) => p.deleteForever(folder, ids));
         this.deps.headers.patch(accountId, folder, ids, {remove: true});
         for (const id of ids) this.messages.drop(MessageCache.key(accountId, folder, id));
-        await this.after(accountId, [folder]);
+        this.removed(accountId, folder, ids, []);
     }
 
     async emptyTrash(accountId: string): Promise<void> {

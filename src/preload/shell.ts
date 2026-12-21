@@ -60,7 +60,7 @@ const INVOKE = new Set([
     "web:select",
     "web:reload",
 ]);
-const EVENTS = new Set(["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed"]);
+const EVENTS = new Set(["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed", "link:hover"]);
 
 contextBridge.exposeInMainWorld("cs", {
     invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {

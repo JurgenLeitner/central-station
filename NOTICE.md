@@ -14,7 +14,9 @@ The desktop shell, attachment viewer, updater, tray and shortcut integration, th
 
 ## Bundled assets
 
-- **Inter** typeface (variable, Latin subset): © The Inter Project Authors, SIL Open Font License 1.1 (`dist/ui/fonts/Inter-LICENSE.txt`), via `@fontsource-variable/inter`.
+- **Inter** typeface (variable; Latin, Latin Extended, Cyrillic and Cyrillic Extended): © The Inter Project Authors, SIL Open Font License 1.1 (`dist/ui/fonts/Inter-LICENSE.txt`), via `@fontsource-variable/inter`.
+- **Albert Sans** typeface (variable; Latin and Latin Extended): © 2021 The Albert Sans Project Authors, SIL Open Font License 1.1 (`dist/ui/fonts/AlbertSans-LICENSE.txt`), via `@fontsource-variable/albert-sans`.
+- **Hanken Grotesk** typeface (variable; Latin, Latin Extended and Cyrillic Extended): © 2021 The Hanken Grotesk Project Authors, SIL Open Font License 1.1 (`dist/ui/fonts/HankenGrotesk-LICENSE.txt`), via `@fontsource-variable/hanken-grotesk`.
 - **Attachment viewer libraries**, bundled unmodified in `dist/ui/vendor/`, each with its licence file:
   - **PDF.js** (pdfjs-dist 6.5.438): © Mozilla Foundation, Apache License 2.0.
   - **docx-preview** 0.4.1: © Volodymyr Baydalka, Apache License 2.0.

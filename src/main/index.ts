@@ -283,6 +283,7 @@ async function bootstrap(): Promise<void> {
         mainWindow?.send("mail:changed", e);
         secondary.broadcast("mail:changed", e);
     });
+    mail.on("notice", (message: string) => toast({kind: "info", message}));
     mail.on("new-mail", (e: {accountId: string; items: Array<{from: Array<{name: string; address: string}>; subject: string}>}) => notifyNewMail(e));
 
     registerIpc();

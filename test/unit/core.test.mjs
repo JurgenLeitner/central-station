@@ -18,7 +18,7 @@ const {THEMES, THEME_IDS, contrastRatio, resolveTokens} = load("shared/themes.js
 const {cleanHtml, pageFor, MAIL_CSP} = load("main/render.js");
 const {parseMessage, buildMessage} = load("main/mime.js");
 const {replyData, mailtoData, newMessage} = load("main/compose-data.js");
-const {summaryFromGmail, GmailProvider} = load("main/providers/gmail.js");
+const {summaryFromGmail, GmailProvider, SLOW_DOWN_WAITS} = load("main/providers/gmail.js");
 const {MailService} = load("main/mail-service.js");
 const {hasAttachment} = load("main/providers/imap.js");
 const {IMAP_PRESETS, isPresetLink} = load("main/providers/presets.js");
@@ -487,11 +487,18 @@ test("stars update the saved list; filtered lists are never saved as the folder"
     svc.run = async (_id, fn) => fn({setStarred: async (...a) => void asked.push(a), list: async () => ({items: [], next: null, total: 0})});
     const changed = [];
     svc.on("changed", (e) => changed.push(e.folder));
+    svc.on("changed", (e) => changed.push(e));
+    changed.length = 0;
     await svc.star("a", "inbox", ["1"], true);
     await svc.star("a", "starred", ["2"], false);
     assert.deepEqual(asked, [["inbox", ["1"], true], ["starred", ["2"], false]]);
     assert.deepEqual(patches, [["inbox", ["1"], {starred: true}], ["starred", ["2"], {remove: true}]]);
-    assert.deepEqual(changed, ["starred"]);
+    // The list shows the change by itself; Starred is listed afresh when opened.
+    assert.deepEqual(changed.filter((e) => typeof e === "object"), [
+        {accountId: "a", folder: "inbox", updated: {ids: ["1"], starred: true}},
+        {accountId: "a", folder: "starred"},
+        {accountId: "a", folder: "starred", removed: ["2"]},
+    ]);
     await svc.list("a", "inbox", null, "", undefined, "unread");
     assert.equal(puts.length, 0);
     await svc.list("a", "inbox", null, "", undefined, "all");
@@ -554,4 +561,143 @@ test("list dates always carry the date", () => {
 test("spelling languages: English always, others only if known", () => {
     assert.deepEqual(defaultPrefs().privacy.spellLanguages, ["en"]);
     assert.deepEqual(sanitizePrefs({privacy: {spellLanguages: ["de", "xx", "ru", 5]}}).privacy.spellLanguages, ["en", "ru", "de"]);
+});
+
+// ------------------------------------------------------------------ Gmail quota (1.0.1)
+
+/** A small Gmail that counts Google's quota units: 5 per list or message, 2 per history page, 1 per profile or label. */
+const fakeGmail = (count = 60) => {
+    const state = {
+        units: 0,
+        calls: [],
+        historyId: 100,
+        history: [],
+        messages: Array.from({length: count}, (_, i) => ({id: `m${i}`, labelIds: ["INBOX", "UNREAD"]})),
+        slowDown: 0,
+    };
+    const json = (o, status = 200) => new Response(JSON.stringify(o), {status});
+    const cost = (p) => (p === "/profile" || p.startsWith("/labels/") ? 1 : p === "/history" ? 2 : p.endsWith("/batchModify") ? 50 : 5);
+    state.fetcher = async (url, init = {}) => {
+        if (url === GOOGLE_TOKEN_URL) return json({access_token: "a", expires_in: 3600});
+        const u = new URL(url);
+        const p = u.pathname.replace("/gmail/v1/users/me", "");
+        if (state.slowDown > 0) {
+            state.slowDown--;
+            return json({error: {code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded for quota metric 'Total Query Cost'"}}, 429);
+        }
+        state.units += cost(p);
+        state.calls.push(p);
+        if (p === "/profile") return json({emailAddress: "me@example.com", historyId: String(state.historyId)});
+        if (p.startsWith("/labels/")) return json({messagesTotal: 1, messagesUnread: 1});
+        if (p === "/history") {
+            const out = {history: state.history, historyId: String(state.historyId)};
+            state.history = [];
+            return json(out);
+        }
+        if (p === "/messages") return json({messages: state.messages.slice(0, Number(u.searchParams.get("maxResults"))).map((m) => ({id: m.id}))});
+        if (p === "/messages/batchModify") return new Response(null, {status: 204});
+        const one = /^\/messages\/(\w+)$/.exec(p);
+        if (one) {
+            const m = state.messages.find((x) => x.id === one[1]);
+            return m ? json({...m, labelIds: [...m.labelIds], internalDate: "1", payload: {headers: [{name: "Subject", value: `S ${m.id}`}]}}) : json({error: {message: "gone"}}, 404);
+        }
+        return json({error: {message: `unexpected ${p}`}}, 500);
+    };
+    return state;
+};
+const gmailOf = (fake) => new GmailProvider("acc", () => ({clientId: "id.apps.googleusercontent.com", clientSecret: "secretsecret"}), "refresh", fake.fetcher);
+
+test("Gmail: a list fetched again costs a few units, not 255; changes from elsewhere still show", async () => {
+    const fake = fakeGmail();
+    const g = gmailOf(fake);
+    await g.verify();
+    fake.units = 0;
+    const first = await g.list("inbox", null, "");
+    assert.equal(first.items.length, 50);
+    assert.equal(fake.units, 2 + 5 + 50 * 5, "first time: history, list and 50 messages");
+    fake.units = 0;
+    await g.list("inbox", null, "");
+    assert.equal(fake.units, 2 + 5, "again: only the history and the list");
+
+    // Read on a phone: the history says so, and the row turns read without fetching it again.
+    fake.history = [{labelsRemoved: [{message: {id: "m3"}, labelIds: ["UNREAD"]}]}];
+    fake.units = 0;
+    const again = await g.list("inbox", null, "");
+    assert.equal(again.items.find((m) => m.id === "m3").unread, false);
+    assert.equal(fake.units, 7);
+
+    // Marked here: no fetch afterwards either.
+    await g.setUnread("inbox", ["m4"], false);
+    await g.setStarred("inbox", ["m5"], true);
+    fake.units = 0;
+    const page = await g.list("inbox", null, "");
+    assert.deepEqual([page.items.find((m) => m.id === "m4").unread, page.items.find((m) => m.id === "m5").starred], [false, true]);
+    assert.equal(fake.units, 7);
+
+    // New mail: one message fetched, reported once.
+    fake.messages.unshift({id: "new1", labelIds: ["INBOX", "UNREAD"]});
+    fake.history = [{messagesAdded: [{message: {id: "new1", labelIds: ["INBOX", "UNREAD"]}}]}];
+    fake.units = 0;
+    assert.deepEqual((await g.poll()).newInbox.map((m) => m.id), ["new1"]);
+    assert.equal(fake.units, 2 + 5);
+    assert.deepEqual((await g.poll()).newInbox, []);
+});
+
+test("Gmail: asked to slow down, it waits and tries again instead of failing", async () => {
+    const saved = [...SLOW_DOWN_WAITS];
+    SLOW_DOWN_WAITS.splice(0, SLOW_DOWN_WAITS.length, 1, 1, 1, 1, 1);
+    try {
+        const fake = fakeGmail(3);
+        const g = gmailOf(fake);
+        const slow = [];
+        g.onSlowDown = (on) => slow.push(on);
+        fake.slowDown = 3;
+        assert.equal((await g.list("inbox", null, "")).items.length, 3);
+        assert.deepEqual(slow.filter((x) => x === true).length, slow.filter((x) => x === false).length, "every slow-down ends");
+        assert.ok(slow.length >= 1);
+        fake.slowDown = 99;
+        await assert.rejects(g.counts(), /Quota exceeded/, "gives up after about a minute");
+    } finally {
+        SLOW_DOWN_WAITS.splice(0, SLOW_DOWN_WAITS.length, ...saved);
+    }
+});
+
+test("deleting one after another: counts once after the pause, rows dropped without a reload", async (t) => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const headers = {get: () => null, put: () => undefined, patch: () => undefined};
+    const svc = new MailService({accounts: {get: () => ({id: "a", kind: "gmail"})}, headers});
+    let countCalls = 0;
+    const provider = {
+        trash: async () => undefined,
+        setUnread: async () => undefined,
+        counts: async () => (countCalls++, {inbox: {unread: 0, total: 0}}),
+        sections: async () => null,
+    };
+    svc.run = async (_id, fn) => fn(provider);
+    const changed = [];
+    svc.on("changed", (e) => changed.push(e));
+    for (let i = 0; i < 10; i++) await svc.trash("a", "inbox", [`m${i}`]);
+    await svc.mark("a", "inbox", ["x"], false);
+    assert.equal(countCalls, 0, "nothing while deleting");
+    assert.ok(changed.every((e) => e.removed || e.updated || e.folder === "trash"));
+    assert.deepEqual(changed.filter((e) => e.folder === "inbox" && e.removed).length, 10);
+    t.mock.timers.tick(3000);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(countCalls, 1, "once, after the pause");
+});
+
+test("writing font and size: only known values are kept", () => {
+    const {COMPOSE_FONTS} = load("shared/prefs.js");
+    assert.deepEqual(defaultPrefs().writing, {font: "", size: 0});
+    assert.deepEqual(sanitizePrefs({writing: {font: "albert-sans", size: 11}}).writing, {font: "albert-sans", size: 11});
+    assert.deepEqual(sanitizePrefs({writing: {font: "Comic; } body{", size: 13}}).writing, {font: "", size: 0});
+    for (const f of COMPOSE_FONTS) assert.doesNotMatch(f.stack, /"/, `${f.label}: no double quotes, it goes into a style attribute`);
+    assert.ok(["inter", "albert-sans", "hanken-grotesk"].every((id) => COMPOSE_FONTS.find((f) => f.id === id)?.bundled));
+});
+
+test("link hint says where a link goes and what a click does", async () => {
+    const {pathToFileURL} = await import("node:url");
+    const {linkHint} = await import(pathToFileURL(path.join(dist, "ui", "renderer", "dom.js")).href);
+    assert.deepEqual(linkHint("https://example.com/a?b=1"), {where: "https://example.com/a?b=1", how: "Click to open in your browser"});
+    assert.deepEqual(linkHint("mailto:anna%40example.com?subject=Hi"), {where: "anna@example.com", how: "Click to write to anna@example.com"});
 });

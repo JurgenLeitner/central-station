@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.1
+
+- Gmail with Google sign-in no longer runs into Google's "Quota exceeded" limit when you click quickly or delete messages one after another. Messages already listed are remembered and kept current through Gmail's change history (also for reading and starring on another device), so reloading a list costs a few requests instead of about fifty. Deleting, marking and starring change the rows in place; the list is topped up once when you pause, or straight away when only a few rows are left, and the counts are fetched once after the pause. If Google still asks to slow down, the app waits and tries again for up to a minute and says so, instead of showing an error.
+- Every row has, from left to right, a tick box, an envelope to mark it read or unread, the star and the bin. In Trash: tick box, Restore and Delete forever.
+- A select-all box in the row under the search box (after Gmail's sections, behind a "|"). With two or more messages ticked, their actions appear in that row: read/unread, star, delete and clear (in Trash: Restore and Delete forever). This replaces the bar above the list.
+- The preview header no longer squeezes the sender into one letter per line when a message has both To and Cc.
+- Pointing at a link in a message shows where it really goes and what a click does ("Click to open in your browser", or "Click to write to …" for mail links), in the preview column and in message windows.
+- Windows: closing the window with "Keep running when closed" on now minimises it, so its taskbar icon stays with the line that shows it is running. Starting minimised at login does the same. On Linux the window still hides in the tray.
+- Font and size pickers when writing, replying and forwarding, for the whole message or the selected text, and a default in Settings > Reading > Writing. The font is sent with the message, with similar fonts for recipients who do not have it. Inter, Albert Sans and Hanken Grotesk come with the app (Albert Sans and Hanken Grotesk have no Russian letters); fonts installed on the computer, such as Aptos, are offered too.
+- Inter now includes Latin Extended and Cyrillic letters.
+
 ## 1.0.0
 
 First release.

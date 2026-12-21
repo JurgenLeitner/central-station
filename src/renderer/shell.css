@@ -4,13 +4,8 @@
    Everything else (type, spacing, radii, motion) is defined here once.
    ========================================================================== */
 
-@font-face {
-    font-family: "Inter CS";
-    src: url("../fonts/inter-latin-wght-normal.woff2") format("woff2");
-    font-weight: 100 900;
-    font-style: normal;
-    font-display: swap;
-}
+/* Inter (the app's own font) and the fonts offered when writing; generated at build time. */
+@import url("../fonts/fonts.css");
 
 :root {
     /* Fallback palette (Linen) until the main process sends the active theme. */
@@ -500,8 +495,20 @@ body.selectable, .selectable { user-select: text; }
 .filter-btn.on { background: var(--c-accent-soft); color: var(--c-text); }
 .search svg { position: absolute; left: 9px; top: 8px; width: 15px; height: 15px; color: var(--c-text-hint); pointer-events: none; }
 .search input { width: 100%; padding-left: 30px; }
-.bulk { display: flex; align-items: center; gap: 2px; padding: 4px var(--s-2); border-bottom: 1px solid var(--c-border-weak); background: var(--c-accent-softer); font-size: var(--fs-md); }
-.bulk .count { flex: 1; padding-left: var(--s-2); font-weight: 560; }
+.list-bar { display: flex; align-items: center; gap: 2px; min-height: 26px; margin: 0 -4px; }
+.list-bar .sections { margin: 0; }
+.bar-sep { width: 1px; height: 16px; margin: 0 6px; background: var(--c-border); }
+.bar-sep[hidden], .bulk[hidden] { display: none; }
+.select-all, .m-check { width: 14px; height: 14px; margin: 0 4px; accent-color: var(--c-accent); cursor: pointer; }
+.list-bar .select-all { margin-left: 8px; }
+.bar-sep:not([hidden]) + .select-all { margin-left: 2px; }
+.bulk { display: flex; align-items: center; gap: 2px; font-size: var(--fs-sm); }
+.bulk .count { padding: 0 6px 0 8px; font-weight: 600; white-space: nowrap; }
+.bulk .icon-btn { width: 28px; height: 26px; }
+.bulk .icon-btn svg { width: 15px; height: 15px; }
+.bulk .m-star.on { color: var(--c-warning); }
+.bulk .m-star.on path { fill: currentColor; }
+.bulk .m-del:hover { color: var(--c-danger); }
 .list-scroll { flex: 1; overflow-y: auto; outline: none; }
 .msg {
     position: relative; display: grid; grid-template-columns: 1fr auto; gap: 2px var(--s-2);
@@ -514,12 +521,14 @@ body.selectable, .selectable { user-select: text; }
 .msg .m-date { font-size: var(--fs-xs); color: var(--c-text-hint); white-space: nowrap; font-variant-numeric: tabular-nums; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .msg .m-date svg { width: 12px; height: 12px; }
 .msg .m-subject { grid-column: 1; font-size: var(--fs-md); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.msg .m-acts { grid-column: 2; grid-row: 2; justify-self: end; display: flex; margin: 0 -4px 0 0; }
+.msg .m-acts { grid-column: 2; grid-row: 2; justify-self: end; display: flex; align-items: center; margin: 0 -4px 0 0; }
+.msg .m-acts .m-check { margin: 0 4px; }
 .msg .m-acts .icon-btn { width: 22px; height: 20px; color: var(--c-text-hint); }
 .msg .m-acts svg { width: 14px; height: 14px; }
 .msg .m-acts .m-star:hover, .msg .m-acts .m-star.on { color: var(--c-warning); }
 .msg .m-star.on path { fill: currentColor; }
 .msg .m-acts .m-del:hover { color: var(--c-danger); }
+.msg .m-acts .m-read:hover, .msg .m-acts .m-restore:hover { color: var(--c-text); }
 .msg .m-snippet { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--c-text-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :root[data-density="compact"] .msg .m-snippet { display: none; }
 .msg.unread .m-from, .msg.unread .m-subject { font-weight: 680; color: var(--c-text); }
@@ -545,8 +554,11 @@ body.selectable, .selectable { user-select: text; }
 .reader-head { padding: var(--s-4) var(--s-5) var(--s-3); user-select: text; }
 .reader-subject { font-size: var(--fs-xl); font-weight: 650; letter-spacing: -0.01em; margin: 0 0 var(--s-3); line-height: var(--lh-tight); word-break: break-word; }
 .reader-meta { display: grid; grid-template-columns: auto 1fr auto; gap: 2px var(--s-3); font-size: var(--fs-md); align-items: baseline; }
-.reader-meta .k { color: var(--c-text-hint); }
-.reader-meta .v { min-width: 0; word-break: break-word; }
+/* Labels in column 1, values in 2 (To, Cc, Bcc may use the date's column too). Placed explicitly: left to
+   itself the grid put a long Cc list into column 1 and squeezed the sender to one letter per line. */
+.reader-meta .k { grid-column: 1; color: var(--c-text-hint); }
+.reader-meta .v { grid-column: 2 / -1; min-width: 0; word-break: break-word; }
+.reader-meta .v.from { grid-column: 2; }
 .reader-meta .from-name { font-weight: 620; }
 .reader-meta .addr { color: var(--c-text-weak); }
 .reader-meta .date { color: var(--c-text-hint); font-size: var(--fs-sm); grid-row: 1; grid-column: 3; white-space: nowrap; }
@@ -664,6 +676,8 @@ textarea.text-input { height: auto; min-height: 90px; padding: 8px 10px; resize:
 .c-tools .sep { width: 1px; height: 18px; background: var(--c-border); margin: 0 4px; }
 .c-tools .spacer { flex: 1; }
 .c-tools .icon-btn { width: 28px; height: 28px; }
+.c-tools select { height: 28px; padding: 0 6px; border: 1px solid var(--c-border); border-radius: var(--r-sm); background: var(--c-reader); color: var(--c-text); font: inherit; font-size: var(--fs-sm); }
+.c-tools .c-font { max-width: 210px; }
 .c-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .editor { min-height: 100%; padding: var(--s-4) var(--s-5); outline: none; font-size: var(--fs-base); line-height: 1.55; user-select: text; word-wrap: break-word; }
 .editor blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 3px solid var(--c-border); color: var(--c-text-weak); }
@@ -689,3 +703,15 @@ textarea.text-input { height: auto; min-height: 90px; padding: 8px 10px; resize:
 .section:hover { background: var(--c-hover); color: var(--c-text); }
 .section[aria-current="true"] { background: var(--c-accent-soft); color: var(--c-text); font-weight: 620; }
 .section .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-accent); }
+
+/* ---------------------------------------------------------------- link under the mouse */
+
+.link-hint {
+    position: fixed; bottom: 8px; z-index: 50; display: flex; gap: 8px; align-items: baseline; min-width: 0;
+    padding: 4px 10px; border: 1px solid var(--c-border); border-radius: var(--r-sm);
+    background: var(--c-reader); color: var(--c-text-weak); box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+    font-size: var(--fs-sm); pointer-events: none;
+}
+.link-hint[hidden] { display: none; }
+.link-hint .lh-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text); }
+.link-hint .lh-how { flex: none; white-space: nowrap; }

@@ -2,7 +2,7 @@
 
 import type {ShellTheme, ShellToast} from "../shared/ipc.js";
 import {FOLDERS, type Address, type FolderId, type MessageDetail} from "../shared/mail.js";
-import {applyThemeVars, bridge, errorText, formatBytes, fullDate, h, icon, iconButton, invoke} from "./dom.js";
+import {applyThemeVars, bridge, errorText, formatBytes, fullDate, h, icon, iconButton, invoke, showLinkHints} from "./dom.js";
 import {setIcon} from "./icons.js";
 
 const page = document.getElementById("page") as HTMLElement;
@@ -101,7 +101,7 @@ const render = (d: MessageDetail): void => {
                     "div",
                     {class: "reader-meta"},
                     h("span", {class: "k"}, "From"),
-                    h("span", {class: "v"}, sender ? h("span", null, h("span", {class: "from-name"}, sender.name || sender.address), sender.name ? h("span", {class: "addr"}, ` <${sender.address}>`) : null) : "(unknown sender)"),
+                    h("span", {class: "v from"}, sender ? h("span", null, h("span", {class: "from-name"}, sender.name || sender.address), sender.name ? h("span", {class: "addr"}, ` <${sender.address}>`) : null) : "(unknown sender)"),
                     h("span", {class: "date"}, fullDate(d.date)),
                     ...addrs("To", d.to),
                     ...addrs("Cc", d.cc),
@@ -145,5 +145,6 @@ document.addEventListener("keydown", (e) => {
     else if (e.key === "f") compose("forward");
 });
 
+showLinkHints(() => page);
 page.append(h("div", {class: "reader-loading"}, "Loading message…"));
 void load(false);

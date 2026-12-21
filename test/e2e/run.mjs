@@ -47,6 +47,8 @@ const imap = hoodiecrow({
     },
 });
 const filed = (section, raw) => `X-Test-Section: ${section}\r\n${raw}`;
+// Several To and Cc addresses (the preview header once squeezed the sender), and links to hover and click.
+const teamUpdate = `From: Team Example <team@example.com>\r\nTo: Test User <testuser@example.com>, Second Person <second@example.com>\r\nCc: Third Person <third@example.com>, Fourth Person <fourth@example.com>, Fifth Person <fifth@example.com>\r\nSubject: Team update\r\nDate: ${new Date(Date.now() - 3600_000).toUTCString()}\r\nMessage-ID: <team-1@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>See <a href="https://example.com/plan">the plan</a> or <a href="mailto:anna@example.com">write to Anna</a>.</p>\r\n`;
 const gmailLike = withSections(
     hoodiecrow({
         secureConnection: true,
@@ -60,6 +62,7 @@ const gmailLike = withSections(
                     {raw: filed("promotions", msg("Example Shop <shop@example.com>", "20% off everything", "Sale"))},
                     {raw: filed("social", msg("Example Network <social@example.com>", "You have a new follower", "Hi")), flags: ["\\Seen"]},
                     {raw: filed("forums", msg("Example List <list@example.com>", "Re: Meeting notes", "Notes")), flags: ["\\Seen"]},
+                    {raw: filed("updates", teamUpdate), flags: ["\\Seen"]},
                 ],
             },
             "": {
@@ -584,6 +587,144 @@ try {
         await shell.locator(".msg .m-star").click();
         await shell.waitForSelector(".msg", {state: "detached"});
         await shell.locator(".list-note", {hasText: "Starred is empty."}).waitFor();
+    });
+
+    await check("each row: tick box, read/unread, star, bin; select all and the actions beside it", async () => {
+        const plain = shell.locator(".acct", {hasText: "testuser@example.com"});
+        await plain.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.waitForSelector(".msg:has-text('Welcome aboard')");
+        const order = await shell
+            .locator(".msg")
+            .first()
+            .locator(".m-acts > *")
+            .evaluateAll((els) => els.map((e) => ["m-check", "m-read", "m-star", "m-del"].find((c) => e.classList.contains(c)) ?? e.className));
+        assert.deepEqual(order, ["m-check", "m-read", "m-star", "m-del"]);
+        assert.ok(await shell.locator("#sections").isHidden(), "no sections here");
+        assert.ok(await shell.locator("#select-all").isVisible(), "a slim row with only the select-all box");
+
+        const row = shell.locator(".msg", {hasText: "Welcome aboard"});
+        const unread = await row.evaluate((e) => e.classList.contains("unread"));
+        await row.locator(".m-read").click();
+        await shell.locator(`.msg${unread ? ":not(.unread)" : ".unread"}`, {hasText: "Welcome aboard"}).waitFor();
+        await row.locator(".m-read").click();
+        await shell.locator(`.msg${unread ? ".unread" : ":not(.unread)"}`, {hasText: "Welcome aboard"}).waitFor();
+
+        const total = await shell.locator(".msg").count();
+        await shell.locator(".msg").nth(0).locator(".m-check").check();
+        assert.ok(await shell.locator("#bulk").isHidden(), "one ticked message uses its own row icons");
+        await shell.locator(".msg").nth(1).locator(".m-check").check();
+        await shell.locator("#bulk:not([hidden])").waitFor();
+        assert.equal((await shell.locator("#bulk .count").innerText()).trim(), "2 selected");
+        assert.equal(await shell.locator("#select-all").evaluate((e) => e.indeterminate), true);
+        await shell.locator("#select-all").click();
+        assert.equal(await shell.locator(".msg.checked").count(), total);
+        assert.equal((await shell.locator("#bulk .count").innerText()).trim(), `${total} selected`);
+        await shell.screenshot({path: path.join(out, "select-all.png")});
+        await shell.locator("#bulk .icon-btn[title='Clear selection']").click();
+        assert.equal(await shell.locator(".msg.checked").count(), 0);
+        assert.ok(await shell.locator("#bulk").isHidden());
+
+        // Several deleted at once: the rest stays, nothing comes back, Restore from Trash brings them back.
+        await row.locator(".m-check").check();
+        await shell.locator(".msg", {hasText: "Quarterly report"}).locator(".m-check").check();
+        await shell.locator("#bulk .m-del").click();
+        await shell.waitForFunction(() => document.querySelectorAll(".msg").length === 1);
+        await sleep(1500); // the list is topped up once
+        assert.deepEqual(await shell.locator(".msg .m-subject").allInnerTexts(), ["Lunch on Friday?"]);
+        await plain.locator(".folder", {hasText: "Trash"}).click();
+        await shell.waitForFunction(() => document.querySelectorAll(".msg").length === 2, null, {timeout: 15_000});
+        await shell.locator("#select-all").click();
+        await shell.locator("#bulk .icon-btn[title='Restore to Inbox']").click();
+        await shell.waitForSelector(".msg", {state: "detached"});
+        await plain.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.waitForFunction((n) => document.querySelectorAll(".msg").length === n, total, {timeout: 15_000});
+    });
+
+    await check("preview header with To and Cc; links say where they go and open in the browser", async () => {
+        const acct = shell.locator(".acct", {hasText: "dana@example.org"});
+        await acct.locator(".folder", {hasText: "Inbox"}).click();
+        await shell.locator(".section", {hasText: "Updates"}).click();
+        await shell.locator(".msg", {hasText: "Team update"}).click();
+        await shell.waitForSelector(".reader-subject:has-text('Team update')");
+        const from = await shell.locator(".reader-meta .v.from").boundingBox();
+        const [kFrom, kCc] = [await shell.locator(".reader-meta .k", {hasText: "From"}).boundingBox(), await shell.locator(".reader-meta .k", {hasText: "Cc"}).boundingBox()];
+        assert.ok(from.width > 150 && from.height < 40, `sender has room: ${JSON.stringify(from)}`);
+        assert.ok(Math.abs(kCc.x - kFrom.x) < 2 && kCc.y > kFrom.y, "Cc sits under From");
+        await shell.screenshot({path: path.join(out, "preview-header.png")});
+
+        // With sections, ticking two puts the actions in the sections' place.
+        for (const subject of ["Team update", "Your statement is ready"]) await shell.locator(".msg", {hasText: subject}).locator(".m-check").check();
+        assert.ok(await shell.locator("#sections").isHidden());
+        await shell.screenshot({path: path.join(out, "selected-two.png")});
+        await shell.locator("#bulk .icon-btn[title='Clear selection']").click();
+        assert.ok(await shell.locator("#sections").isVisible());
+
+        await app.evaluate(({shell}) => {
+            globalThis.opened = [];
+            shell.openExternal = async (url) => void globalThis.opened.push(url);
+        });
+        const body = shell.frameLocator(".body-frame");
+        const hint = shell.locator(".link-hint");
+        await body.locator("a", {hasText: "the plan"}).hover();
+        await shell.locator(".link-hint:not([hidden])").waitFor();
+        assert.match(await hint.innerText(), /https:\/\/example\.com\/plan[\s\S]*Click to open in your browser/);
+        await shell.screenshot({path: path.join(out, "link-hint.png")});
+        await body.locator("a", {hasText: "write to Anna"}).hover();
+        await shell.waitForFunction(() => /Click to write to anna@example\.com/.test(document.querySelector(".link-hint")?.textContent ?? ""));
+        await shell.mouse.move(5, 200);
+        await shell.locator(".link-hint[hidden]").waitFor({state: "attached"});
+        await body.locator("a", {hasText: "the plan"}).click();
+        for (let i = 0; i < 30 && !(await app.evaluate(() => globalThis.opened.length)); i++) await sleep(100);
+        assert.deepEqual(await app.evaluate(() => globalThis.opened), ["https://example.com/plan"], "a plain click opens the browser");
+    });
+
+    await check("writing: font and size pickers; the font goes out with the message", async () => {
+        await shell.locator(".acct", {hasText: "testuser@example.com"}).locator(".folder", {hasText: "Inbox"}).click();
+        const opened = app.waitForEvent("window");
+        await shell.locator("button", {hasText: /^Write$/}).click();
+        const c = await opened;
+        await c.waitForSelector(".editor");
+        const fonts = await c.locator(".c-font option").allInnerTexts();
+        for (const f of ["Default font", "Inter", "Albert Sans (no Russian letters)", "Hanken Grotesk (no Russian letters)"]) assert.ok(fonts.includes(f), f);
+        await c.locator('input[aria-label="To"]').fill("Font Test <font@example.com>");
+        await c.locator('input[aria-label="Subject"]').fill("Font check");
+        await c.locator(".editor").click();
+        await c.keyboard.type("In Albert Sans.");
+        await c.locator(".c-font").selectOption("albert-sans");
+        await c.locator(".c-size").selectOption("12");
+        assert.match(await c.locator(".editor").evaluate((e) => getComputedStyle(e).fontFamily), /Albert Sans/);
+        assert.equal(await c.locator(".editor").evaluate((e) => getComputedStyle(e).fontSize), "16px");
+        await c.screenshot({path: path.join(out, "compose-fonts.png")});
+        const before = sent.length;
+        const closed = c.waitForEvent("close", {timeout: 20_000});
+        await c.locator(".btn.primary", {hasText: "Send"}).click();
+        await closed;
+        assert.equal(sent.length, before + 1);
+        const {simpleParser} = require("mailparser");
+        const html = (await simpleParser(sent.at(-1).raw)).html;
+        assert.match(html, /<div class="cs-body"[^>]*style="font-family: 'Albert Sans', Arial, sans-serif; font-size: 12pt">.*In Albert Sans\./s);
+    });
+
+    await check("in the tray, the window minimises (Windows) or hides (Linux) instead of closing", async () => {
+        await shell.evaluate(() => window.cs.invoke("prefs:set", {tray: {enabled: true, closeToTray: true, minimizeToTray: true}}));
+        const r = await app.evaluate(async ({BrowserWindow}) => {
+            const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes("/renderer/index.html"));
+            const e = {prevented: false, preventDefault() {
+                this.prevented = true;
+            }};
+            w.emit("close", e);
+            await new Promise((r) => setTimeout(r, 800));
+            const after = {prevented: e.prevented, visible: w.isVisible(), minimized: w.isMinimized()};
+            w.restore();
+            w.show();
+            await new Promise((r) => setTimeout(r, 500));
+            return after;
+        });
+        if (!r.prevented) return console.log("       (no tray on this desktop: nothing to check)");
+        // Electron calls a minimised window "not visible" on Windows; a hidden one is not minimised.
+        if (process.platform === "linux") assert.equal(r.visible, false);
+        else assert.equal(r.minimized, true, `minimised, so it stays on the taskbar: ${JSON.stringify(r)}`);
+        await shell.evaluate(() => window.cs.invoke("prefs:set", {tray: {closeToTray: false, minimizeToTray: false}}));
     });
 
     await check("no errors in the app pages", async () => {

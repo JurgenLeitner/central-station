@@ -76,11 +76,34 @@ const mapLimit = async <T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
     return out;
 };
 
+/** Waits between tries when Google asks to slow down: about a minute in all. Tests shorten them. */
+export const SLOW_DOWN_WAITS = [2000, 4000, 8000, 16000, 30000];
+/** Message summaries kept per account, so a reloaded list only fetches what is new. */
+const KNOWN_MAX = 5000;
+
+interface HistoryRecord {
+    messagesAdded?: Array<{message: GmailMessage}>;
+    messagesDeleted?: Array<{message: GmailMessage}>;
+    labelsAdded?: Array<{message: GmailMessage; labelIds?: string[]}>;
+    labelsRemoved?: Array<{message: GmailMessage; labelIds?: string[]}>;
+}
+
+/** Google's answer when too many requests came too fast ("Quota exceeded", "Rate limit exceeded"). */
+const isSlowDown = (status: number, body: {error?: {message?: string; status?: string; errors?: Array<{reason?: string}>}}): boolean =>
+    status === 429 || (status === 403 && (body.error?.status === "RESOURCE_EXHAUSTED" || !!body.error?.errors?.some((e) => /rateLimit|quota/i.test(e.reason ?? "")) || /quota|rate limit/i.test(body.error?.message ?? "")));
+
 export class GmailProvider implements MailProvider {
     private accessToken = "";
     private expiresAt = 0;
     private historyId: string | null = null;
+    /** Metadata of messages already fetched, with their labels kept current through the history. */
+    private readonly known = new Map<string, GmailMessage>();
+    /** Unread Inbox messages that arrived since the last poll(). */
+    private readonly arrived = new Set<string>();
+    private syncing: Promise<void> | null = null;
     onChange?: (folder: FolderId | null) => void;
+    /** Called with true while Google asks to slow down and requests are retried, false when that is over. */
+    onSlowDown?: (slow: boolean) => void;
 
     constructor(
         private readonly accountId: string,
@@ -99,7 +122,7 @@ export class GmailProvider implements MailProvider {
         return this.accessToken;
     }
 
-    private async api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+    private async api<T>(path: string, init: RequestInit = {}, retry = true, attempt = 0): Promise<T> {
         const token = await this.token();
         let res: Response;
         try {
@@ -112,14 +135,19 @@ export class GmailProvider implements MailProvider {
         }
         if (res.status === 401 && retry) {
             await this.token(true);
-            return this.api<T>(path, init, false);
-        }
-        if (res.status === 429 && retry) {
-            await new Promise((r) => setTimeout(r, 1500));
-            return this.api<T>(path, init, false);
+            return this.api<T>(path, init, false, attempt);
         }
         if (!res.ok) {
-            const body = (await res.json().catch(() => ({}))) as {error?: {message?: string; status?: string}};
+            const body = (await res.json().catch(() => ({}))) as {error?: {message?: string; status?: string; errors?: Array<{reason?: string}>}};
+            if (isSlowDown(res.status, body) && attempt < SLOW_DOWN_WAITS.length) {
+                if (attempt === 0) this.onSlowDown?.(true);
+                await new Promise((r) => setTimeout(r, SLOW_DOWN_WAITS[attempt]));
+                try {
+                    return await this.api<T>(path, init, retry, attempt + 1);
+                } finally {
+                    if (attempt === 0) this.onSlowDown?.(false);
+                }
+            }
             if (res.status === 401 || res.status === 403) {
                 if (body.error?.status === "PERMISSION_DENIED" && /insufficient|scope/i.test(body.error.message ?? "")) throw new AuthError("Gmail access was not granted. Sign in again and allow access to Gmail.");
                 if (res.status === 401) throw new AuthError("Google needs you to sign in again.");
@@ -154,17 +182,78 @@ export class GmailProvider implements MailProvider {
         return Object.fromEntries(entries) as AllFolderCounts;
     }
 
+    private remember(m: GmailMessage): void {
+        this.known.delete(m.id);
+        this.known.set(m.id, m);
+        while (this.known.size > KNOWN_MAX) this.known.delete(this.known.keys().next().value!);
+    }
+
+    /** Change the labels of messages we know, so their summaries stay right without fetching them again. */
+    private relabel(ids: string[], add: string[], remove: string[]): void {
+        for (const id of ids) {
+            const m = this.known.get(id);
+            if (!m) continue;
+            m.labelIds = [...new Set([...(m.labelIds ?? []).filter((l) => !remove.includes(l)), ...add])];
+        }
+    }
+
+    /** Summaries for these ids; only messages not seen before are fetched (5 units each). */
     private async summaries(ids: string[], folder: FolderId): Promise<MessageSummary[]> {
         const q = "format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date";
-        const list = await mapLimit(ids, 10, async (id) => {
+        const missing = ids.filter((id) => !this.known.has(id));
+        await mapLimit(missing, 10, async (id) => {
             try {
-                return await this.api<GmailMessage>(`/messages/${encodeURIComponent(id)}?${q}`);
+                this.remember(await this.api<GmailMessage>(`/messages/${encodeURIComponent(id)}?${q}`));
             } catch (e) {
-                if ((e as {status?: number}).status === 404) return null;
-                throw e;
+                if ((e as {status?: number}).status !== 404) throw e;
             }
         });
-        return list.filter((m): m is GmailMessage => !!m).map((m) => summaryFromGmail(m, this.accountId, folder));
+        return ids.map((id) => this.known.get(id)).filter((m): m is GmailMessage => !!m).map((m) => summaryFromGmail(m, this.accountId, folder));
+    }
+
+    /**
+     * Read what changed since the last look (2 units a page): new Inbox mail, and read, star and
+     * section changes made here or anywhere else, such as on a phone.
+     */
+    private sync(): Promise<void> {
+        this.syncing ??= this.readHistory().finally(() => (this.syncing = null));
+        return this.syncing;
+    }
+
+    private async readHistory(): Promise<void> {
+        if (!this.historyId) return void (await this.verify());
+        let pageToken: string | null = null;
+        let latest = this.historyId;
+        try {
+            do {
+                const params = new URLSearchParams({startHistoryId: this.historyId, maxResults: "500"});
+                for (const t of ["messageAdded", "messageDeleted", "labelAdded", "labelRemoved"]) params.append("historyTypes", t);
+                if (pageToken) params.set("pageToken", pageToken);
+                const r: {history?: HistoryRecord[]; historyId?: string; nextPageToken?: string} = await this.api(`/history?${params}`);
+                for (const h of r.history ?? []) {
+                    for (const a of h.messagesAdded ?? []) if (a.message.labelIds?.includes("INBOX") && a.message.labelIds.includes("UNREAD")) this.arrived.add(a.message.id);
+                    for (const d of h.messagesDeleted ?? []) {
+                        this.known.delete(d.message.id);
+                        this.arrived.delete(d.message.id);
+                    }
+                    for (const a of h.labelsAdded ?? []) this.relabel([a.message.id], a.labelIds ?? [], []);
+                    for (const a of h.labelsRemoved ?? []) this.relabel([a.message.id], [], a.labelIds ?? []);
+                }
+                if (r.historyId) latest = r.historyId;
+                pageToken = r.nextPageToken ?? null;
+            } while (pageToken);
+        } catch (e) {
+            if ((e as {status?: number}).status === 404) {
+                // Too old for Google to say what changed: forget what we know and start again.
+                log.info("history expired; resetting");
+                this.historyId = null;
+                this.known.clear();
+                await this.verify();
+                return;
+            }
+            throw e;
+        }
+        this.historyId = latest;
     }
 
     async list(folder: FolderId, cursor: string | null, query: string, section?: SectionId, filter: FilterId = "all"): Promise<RawPage> {
@@ -180,6 +269,8 @@ export class GmailProvider implements MailProvider {
         // There is no label for "read". The brackets keep an OR in the user's search together.
         else if (filter === "read") q = q ? `(${q}) is:read` : "is:read";
         if (q) params.set("q", q);
+        // Labels of remembered messages must be current before they are shown again.
+        if (!cursor) await this.sync();
         const r = await this.api<{messages?: Array<{id: string}>; nextPageToken?: string; resultSizeEstimate?: number}>(`/messages?${params}`);
         const items = await this.summaries((r.messages ?? []).map((m) => m.id), folder);
         return {items, next: r.nextPageToken ?? null, total: null, ...(limit ? {section: limit} : {})};
@@ -213,11 +304,13 @@ export class GmailProvider implements MailProvider {
     async setUnread(_folder: FolderId, ids: string[], unread: boolean): Promise<void> {
         if (!ids.length) return;
         await this.api("/messages/batchModify", {method: "POST", body: JSON.stringify({ids, ...(unread ? {addLabelIds: ["UNREAD"]} : {removeLabelIds: ["UNREAD"]})})});
+        this.relabel(ids, unread ? ["UNREAD"] : [], unread ? [] : ["UNREAD"]);
     }
 
     async setStarred(_folder: FolderId, ids: string[], starred: boolean): Promise<void> {
         if (!ids.length) return;
         await this.api("/messages/batchModify", {method: "POST", body: JSON.stringify({ids, ...(starred ? {addLabelIds: ["STARRED"]} : {removeLabelIds: ["STARRED"]})})});
+        this.relabel(ids, starred ? ["STARRED"] : [], starred ? [] : ["STARRED"]);
     }
 
     async trash(folder: FolderId, ids: string[]): Promise<void> {
@@ -236,6 +329,7 @@ export class GmailProvider implements MailProvider {
         for (let i = 0; i < ids.length; i += 1000) {
             await this.api("/messages/batchDelete", {method: "POST", body: JSON.stringify({ids: ids.slice(i, i + 1000)})});
         }
+        for (const id of ids) this.known.delete(id);
     }
 
     async emptyTrash(): Promise<void> {
@@ -288,34 +382,16 @@ export class GmailProvider implements MailProvider {
             await this.verify();
             return {newInbox: []};
         }
-        const added = new Set<string>();
-        let pageToken: string | null = null;
-        let latest = this.historyId;
-        try {
-            do {
-                const params = new URLSearchParams({startHistoryId: this.historyId, historyTypes: "messageAdded", labelId: "INBOX", maxResults: "100"});
-                if (pageToken) params.set("pageToken", pageToken);
-                const r: {history?: Array<{messagesAdded?: Array<{message: GmailMessage}>}>; historyId?: string; nextPageToken?: string} = await this.api(`/history?${params}`);
-                for (const h of r.history ?? []) for (const a of h.messagesAdded ?? []) if (a.message.labelIds?.includes("INBOX") && a.message.labelIds.includes("UNREAD")) added.add(a.message.id);
-                if (r.historyId) latest = r.historyId;
-                pageToken = r.nextPageToken ?? null;
-            } while (pageToken);
-        } catch (e) {
-            if ((e as {status?: number}).status === 404) {
-                log.info("history expired; resetting");
-                this.historyId = null;
-                await this.verify();
-                return {newInbox: []};
-            }
-            throw e;
-        }
-        this.historyId = latest;
-        if (!added.size) return {newInbox: []};
-        const items = await this.summaries([...added].slice(0, 20), "inbox");
+        await this.sync();
+        const added = [...this.arrived].slice(0, 20);
+        this.arrived.clear();
+        if (!added.length) return {newInbox: []};
+        const items = await this.summaries(added, "inbox");
         return {newInbox: items.filter((m) => m.unread)};
     }
 
     async close(): Promise<void> {
         this.accessToken = "";
+        this.known.clear();
     }
 }

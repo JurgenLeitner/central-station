@@ -2,7 +2,8 @@
 
 import type {ShellTheme, ShellToast} from "../shared/ipc.js";
 import {parseRecipients, type ComposeData, type ComposeInit, type OutgoingAttachment} from "../shared/mail.js";
-import {applyThemeVars, bridge, errorText, formatBytes, h, icon, iconButton, invoke, modal, promptText} from "./dom.js";
+import {COMPOSE_FONTS, COMPOSE_SIZES, composeFont, type Prefs} from "../shared/prefs.js";
+import {applyThemeVars, availableFonts, bridge, errorText, fontLabel, formatBytes, h, icon, iconButton, invoke, modal, promptText} from "./dom.js";
 import {setIcon, type IconName} from "./icons.js";
 
 const page = document.getElementById("page") as HTMLElement;
@@ -15,6 +16,9 @@ let attachments: OutgoingAttachment[] = [];
 let dirty = false;
 let busy = false;
 let autosave: ReturnType<typeof setTimeout> | null = null;
+/** Font and size of the whole message (ids from COMPOSE_FONTS, points); empty: the recipient's mail program decides. */
+let msgFont = "";
+let msgSize = 0;
 
 const toast = (t: ShellToast): void => {
     const host = document.getElementById("toasts") as HTMLElement;
@@ -42,9 +46,22 @@ const bccRow = h("div", {class: "c-row", hidden: true}, h("label", null, "Bcc"),
 const sendBtn = h("button", {class: "btn primary", title: "Send (Ctrl+Enter)"}, icon("send"), "Send") as HTMLButtonElement;
 const plainBtn = h("button", {class: "btn ghost", title: "Switch between formatted and plain text"}, "Plain text") as HTMLButtonElement;
 
-/** Copy quoted HTML into the editor without anything executable (the page's CSP blocks scripts as well). */
+/**
+ * Copy quoted HTML into the editor without anything executable (the page's CSP blocks scripts as well).
+ * A draft saved here comes wrapped in the message's font: that becomes the font setting again.
+ */
 const setEditorHtml = (html: string): void => {
     const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+    const wrap = doc.body.firstElementChild;
+    if (wrap?.classList.contains("cs-body") && doc.body.children.length === 1 && !doc.body.textContent?.replace(wrap.textContent ?? "", "").trim()) {
+        // Saved drafts come back cleaned, without the data- attributes: then the style says it.
+        const style = wrap.getAttribute("style") ?? "";
+        const family = /font-family:\s*['"]?([^,'";]+)/i.exec(style)?.[1]?.trim().toLowerCase();
+        msgFont = composeFont(wrap.getAttribute("data-font") ?? "")?.id ?? COMPOSE_FONTS.find((f) => f.label.toLowerCase() === family)?.id ?? "";
+        const size = Number(wrap.getAttribute("data-size") || /font-size:\s*(\d+)pt/i.exec(style)?.[1]);
+        msgSize = (COMPOSE_SIZES as readonly number[]).includes(size) ? size : 0;
+        doc.body.replaceChildren(...wrap.childNodes);
+    }
     doc.querySelectorAll("script, iframe, object, embed, form, input, button, textarea, select, link, meta, base, style").forEach((n) => n.remove());
     doc.querySelectorAll("*").forEach((el) => {
         for (const a of [...el.attributes]) {
@@ -97,9 +114,98 @@ const link = async (): Promise<void> => {
     else exec("insertHTML", `<a href="${url.trim().replace(/"/g, "&quot;")}">${url.trim().replace(/</g, "&lt;")}</a>`);
 };
 
+// ------------------------------------------------------------------ fonts
+
+const fontSel = h("select", {class: "c-font", "aria-label": "Font", title: "Font: for the selected text, or for the whole message when nothing is selected"}) as HTMLSelectElement;
+const sizeSel = h("select", {class: "c-size", "aria-label": "Text size", title: "Text size: for the selected text, or for the whole message when nothing is selected"}) as HTMLSelectElement;
+/** The text selected in the editor when a picker was opened (opening it moves the focus away). */
+let pickedRange: Range | null = null;
+
+const fillPickers = (): void => {
+    fontSel.replaceChildren(
+        h("option", {value: ""}, "Default font"),
+        ...availableFonts().map((f) => {
+            const o = h("option", {value: f.id}, fontLabel(f));
+            o.style.fontFamily = f.stack;
+            return o;
+        }),
+    );
+    sizeSel.replaceChildren(h("option", {value: ""}, "Default size"), ...COMPOSE_SIZES.map((n) => h("option", {value: String(n)}, `${n} pt`)));
+};
+
+const showMessageFont = (): void => {
+    editor.style.fontFamily = composeFont(msgFont)?.stack ?? "";
+    editor.style.fontSize = msgSize ? `${msgSize}pt` : "";
+    // A font the computer no longer has (a draft from elsewhere) is still kept for sending.
+    if (msgFont && ![...fontSel.options].some((o) => o.value === msgFont)) fontSel.append(h("option", {value: msgFont}, composeFont(msgFont)?.label ?? msgFont));
+    fontSel.value = msgFont;
+    sizeSel.value = msgSize ? String(msgSize) : "";
+};
+
+for (const sel of [fontSel, sizeSel]) {
+    sel.addEventListener("focus", () => {
+        const s = window.getSelection();
+        const r = s && s.rangeCount ? s.getRangeAt(0) : null;
+        pickedRange = r && !r.collapsed && editor.contains(r.commonAncestorContainer) ? r.cloneRange() : null;
+    });
+}
+
+/** Run a formatting command on the text that was selected before the picker took the focus. */
+const onPicked = (cmd: string, value: string): void => {
+    if (!pickedRange) return;
+    editor.focus();
+    const s = window.getSelection();
+    s?.removeAllRanges();
+    s?.addRange(pickedRange);
+    document.execCommand("styleWithCSS", false, "false");
+    document.execCommand(cmd, false, value);
+    pickedRange = null;
+    markDirty();
+};
+
+fontSel.addEventListener("change", () => {
+    const f = composeFont(fontSel.value);
+    if (pickedRange) {
+        if (f) onPicked("fontName", f.stack);
+    } else {
+        msgFont = f ? f.id : "";
+        markDirty();
+    }
+    showMessageFont();
+});
+
+sizeSel.addEventListener("change", () => {
+    const n = Number(sizeSel.value);
+    if (pickedRange) {
+        if (n) {
+            // The command only knows sizes 1 to 7: mark with 7, then give those the size in points.
+            onPicked("fontSize", "7");
+            editor.querySelectorAll<HTMLElement>('font[size="7"]').forEach((el) => {
+                el.removeAttribute("size");
+                el.style.fontSize = `${n}pt`;
+            });
+        }
+    } else {
+        msgSize = n || 0;
+        markDirty();
+    }
+    showMessageFont();
+});
+
+/** The message as sent: wrapped in its font and size, which recipients see if they have the font (with look-alikes otherwise). */
+const messageHtml = (): string => {
+    const f = composeFont(msgFont);
+    if (!f && !msgSize) return editor.innerHTML;
+    const style = [f ? `font-family: ${f.stack}` : "", msgSize ? `font-size: ${msgSize}pt` : ""].filter(Boolean).join("; ");
+    return `<div class="cs-body" data-font="${f ? f.id : ""}" data-size="${msgSize || ""}" style="${style}">${editor.innerHTML}</div>`;
+};
+
 const formatTools = h(
     "span",
     {style: {display: "contents"}},
+    fontSel,
+    sizeSel,
+    h("span", {class: "sep"}),
     tool("bold", "Bold (Ctrl+B)", () => exec("bold")),
     tool("italic", "Italic (Ctrl+I)", () => exec("italic")),
     tool("underline", "Underline (Ctrl+U)", () => exec("underline")),
@@ -213,7 +319,7 @@ const collect = (): ComposeData => ({
     cc: cc.value.trim(),
     bcc: bcc.value.trim(),
     subject: subject.value,
-    html: data.plain ? "" : editor.innerHTML,
+    html: data.plain ? "" : messageHtml(),
     text: data.plain ? plain.value : editor.innerText,
     attachments,
 });
@@ -312,8 +418,11 @@ document.addEventListener("keydown", (e) => {
 
 // ------------------------------------------------------------------ start
 
-const build = (i: ComposeInit): void => {
+const build = (i: ComposeInit, prefs: Prefs | null): void => {
     data = {...i.data};
+    msgFont = prefs?.writing.font ?? "";
+    msgSize = prefs?.writing.size ?? 0;
+    fillPickers();
     attachments = [...i.data.attachments];
     for (const a of i.accounts) {
         if (a.kind === "web") continue;
@@ -357,6 +466,7 @@ const build = (i: ComposeInit): void => {
         ),
     );
     showEditor();
+    showMessageFont();
     renderAttachments();
     // Cursor where you start typing: To for new messages and forwards, the body for replies.
     if (!to.value) to.focus();
@@ -387,10 +497,11 @@ b.on("compose:command", (cmd) => {
 });
 
 void (async () => {
-    init = await invoke<ComposeInit | null>("compose:init");
+    const [i, prefs] = await Promise.all([invoke<ComposeInit | null>("compose:init"), invoke<Prefs>("prefs:get").catch(() => null)]);
+    init = i;
     if (!init) {
         page.replaceChildren(h("div", {class: "reader-empty"}, "This message could not be opened."));
         return;
     }
-    build(init);
+    build(init, prefs);
 })();

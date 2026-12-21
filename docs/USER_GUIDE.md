@@ -16,11 +16,15 @@ Gmail accounts are listed first, other mail below the line. Drag an account to m
 
 ## Reading
 
-Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Every row has a small star and a small bin to star or delete that message. Dates show the day as well, such as "Yesterday 19 Dec"; Settings > Reading can shorten them to the date only.
+Click a folder to list its messages; the newest are at the top and more load as you scroll. Click a message to preview it on the right, double-click (or Enter) to open it in a window of its own. Every row has, from left to right, a tick box, an envelope to mark the message read or unread, a star and a bin (in Trash: tick box, Restore and Delete forever). Dates show the day as well, such as "Yesterday 19 Dec"; Settings > Reading can shorten them to the date only.
 
 **Pictures.** Pictures sent inside a message always show. Pictures that a message only links to, as most newsletters do, are blocked until you press **Show pictures** or **Always for this sender**, because loading them can tell the sender that you opened the message. To always load them, choose Settings > Reading > Pictures in messages > **Always show**.
 
 **Right-click** selected text to copy it, a link to open or copy it, or a picture to copy it.
+
+**Several messages.** Tick their boxes, or use Ctrl-click and Shift-click (Shift also works on the boxes). The box in the row under the search box, after Gmail's sections, selects every message shown (scroll down first to load more). With two or more ticked, their actions appear in that row: read/unread, star, delete and clear; in Trash, Restore and Delete forever. Deleted messages disappear at once; the list fills up again when you pause.
+
+**Links.** Pointing at a link in a message shows, at the bottom of the message, where it really goes and what a click does: a click opens web links in your browser and mail links in a new message. Check the address before you click a link that claims to be from your bank or similar.
 
 Keys in the list: ↑ ↓ (or J K) move, Enter opens, R reply, A reply all, F forward, U read/unread, S star, Delete moves to Trash (Shift+Delete deletes for good), Ctrl+A selects all, Ctrl/Shift-click selects several. F5 checks for new mail, Ctrl+N writes a message.
 
@@ -38,7 +42,7 @@ Click an attachment name to preview it in its own window, or the download arrow 
 
 ## Writing
 
-**Write** opens a new message from the selected account. Change the sender with **From**. **Cc** and **Bcc** show extra fields. Use the toolbar for bold, italics, lists, quotes and links, or switch to **Plain text**. Attach with the paperclip or by dropping files on the window. Ctrl+Enter sends, Ctrl+S saves a draft (drafts are also saved automatically). Closing a changed message asks whether to keep it as a draft. Signatures are set per account (Settings > Accounts > Edit).
+**Write** opens a new message from the selected account. Change the sender with **From**. **Cc** and **Bcc** show extra fields. Use the toolbar for bold, italics, lists, quotes and links, or switch to **Plain text**. The two lists at the start of the toolbar set the font and size: of the selected text, or of the whole message when nothing is selected. The default for new messages, replies and forwards is in Settings > Reading > Writing. The font is sent with the message; recipients see it if they have it, otherwise a similar font. Inter, Albert Sans and Hanken Grotesk come with Central Station (Albert Sans and Hanken Grotesk have no Russian letters, which then show in another font). Fonts installed on your computer are offered too. Aptos is offered only when it is installed as a normal font: Microsoft Office keeps its own copy, which other programs cannot use. Attach with the paperclip or by dropping files on the window. Ctrl+Enter sends, Ctrl+S saves a draft (drafts are also saved automatically). Closing a changed message asks whether to keep it as a draft. Signatures are set per account (Settings > Accounts > Edit).
 
 On Linux, spell checking is off until you turn it on in Settings > Privacy & security, because its dictionaries have to be downloaded. Spelling mistakes are underlined; right-click a word for suggestions or to add it to the dictionary. English is always checked. Add Russian, French, Spanish or German in the right-click menu under **Spelling**, or in Settings > Privacy & security. A dictionary your system does not have is downloaded once from Google's servers; your text never leaves the computer.
 
@@ -52,4 +56,6 @@ Settings > Appearance: system, light or dark mode, a light and a dark theme, acc
 
 ## Tray, start-up and updates
 
-Settings > Window & startup: tray icon, keep running when closed, start at login, desktop and launcher shortcuts. Settings > About & updates: check at start (on by default), check now, skipped version.
+Settings > Window & startup: tray icon, keep running when closed, start at login, desktop and launcher shortcuts. On Windows, a window kept running when closed is minimised, so its taskbar icon stays with its running line; quit from the tray icon's menu. On Linux it hides in the tray.
+
+If Gmail (Google sign-in) says that Google asked to slow down, the app waits and tries again by itself for up to a minute. Settings > About & updates: check at start (on by default), check now, skipped version.

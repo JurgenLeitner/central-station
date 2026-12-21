@@ -4,7 +4,7 @@ import type {ChangedEvent, SelectRequest, ShellState, ShellTheme, ShellToast} fr
 import {localiseTitles, platformKeys} from "../shared/keys.js";
 import {displayName, FILTER_LABELS, FILTERS, FOLDER_LABELS, FOLDERS, SECTION_LABELS, SECTIONS, type SectionDots, type SectionId, type AccountInfo, type AllFolderCounts, type FilterId, type FolderId, type ListPage, type MessageDetail, type MessageSummary} from "../shared/mail.js";
 import type {Prefs} from "../shared/prefs.js";
-import {action, applyThemeVars, bridge, contextMenu, errorText, formatBytes, fullDate, h, icon, iconButton, invoke, listDate} from "./dom.js";
+import {action, applyThemeVars, bridge, contextMenu, errorText, formatBytes, fullDate, h, icon, iconButton, invoke, listDate, showLinkHints} from "./dom.js";
 import {setIcon, type IconName} from "./icons.js";
 import {SettingsPanel} from "./settings.js";
 
@@ -40,6 +40,12 @@ let listToken = 0;
 let selectedId: string | null = null;
 const checked = new Set<string>();
 let anchorId: string | null = null;
+/** Messages removed here: kept out of the list while the server catches up. Cleared with each new folder, section or filter. */
+const gone = new Set<string>();
+let topUpTimer: ReturnType<typeof setTimeout> | null = null;
+/** Below this many rows, a removal tops the list up straight away instead of after a pause. */
+const TOP_UP_BELOW = 10;
+const TOP_UP_PAUSE_MS = 4000;
 let detail: MessageDetail | null = null;
 let detailToken = 0;
 let readTimer: ReturnType<typeof setTimeout> | null = null;
@@ -460,6 +466,7 @@ const selectFolder = async (accountId: string, folder: FolderId): Promise<void> 
         query = "";
         items = [];
         nextCursor = null;
+        gone.clear();
         checked.clear();
         selectedId = null;
         clearDetail();
@@ -487,7 +494,7 @@ const renderListShell = (): void => {
         if (searchTimer) clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
             query = search.value.trim();
-            renderSections();
+            renderBar();
             selectedId = null;
             checked.clear();
             clearDetail();
@@ -516,9 +523,15 @@ const renderListShell = (): void => {
             {class: "list-head"},
             h("div", {class: "list-title"}, h("h1", null, FOLDER_LABELS[folder], h("span", {class: "sub"}, acc.email)), tools),
             h("div", {class: "search-row"}, h("div", {class: "search"}, icon("search"), search), h("button", {class: "btn ghost filter-btn", id: "filter-btn", "aria-haspopup": "menu", on: {click: filterMenu}})),
-            h("nav", {class: "sections", id: "sections", "aria-label": "Inbox sections", hidden: true}),
+            h(
+                "div",
+                {class: "list-bar", id: "list-bar"},
+                h("nav", {class: "sections", id: "sections", "aria-label": "Inbox sections", hidden: true}),
+                h("div", {class: "bulk", id: "bulk", role: "toolbar", "aria-label": "Selected messages", hidden: true}),
+                h("span", {class: "bar-sep", id: "bar-sep", "aria-hidden": "true", hidden: true}),
+                h("input", {type: "checkbox", class: "select-all", id: "select-all", on: {click: toggleAll}}),
+            ),
         ),
-        h("div", {class: "bulk", id: "bulk", hidden: true}),
         h("div", {class: "list-scroll", id: "list-scroll", tabindex: "0", role: "listbox", "aria-label": "Messages", "aria-multiselectable": "true"}),
     );
     const scroller = $("list-scroll");
@@ -526,7 +539,7 @@ const renderListShell = (): void => {
         if (nextCursor && !listBusy && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) void loadList(true);
     });
     scroller.addEventListener("keydown", onListKey);
-    renderSections();
+    renderBar();
     renderFilter();
 };
 
@@ -552,6 +565,7 @@ const setFilter = async (f: FilterId): Promise<void> => {
     filter = f;
     items = [];
     nextCursor = null;
+    gone.clear();
     checked.clear();
     selectedId = null;
     clearDetail();
@@ -559,26 +573,79 @@ const setFilter = async (f: FilterId): Promise<void> => {
     await loadList(false);
 };
 
-/** The slim row under the search box: only for inboxes with sections, and only sections that hold mail. */
-const renderSections = (): void => {
+/**
+ * The slim row under the search box: Gmail's sections (only those that hold mail), then "|" and the
+ * select-all box. With two or more messages ticked, their actions take the sections' place.
+ */
+const renderBar = (): void => {
     const nav = $("sections");
     if (!nav) return;
+    const bulk = $("bulk");
+    const many = checked.size >= 2;
     const dots = current?.folder === "inbox" ? sections[current.accountId] : undefined;
     const shown = SECTIONS.filter((s) => s === "primary" || s === section || (dots && dots[s] !== undefined));
-    nav.hidden = !dots || shown.length < 2;
-    if (nav.hidden) return;
-    nav.replaceChildren(
-        ...shown.map((s) => {
-            const fresh = s !== "primary" && s !== section && dots?.[s] === true;
-            return h(
-                "button",
-                // A search covers the whole Inbox, so no section is marked meanwhile.
-                {class: "section", "aria-current": !query && s === section ? "true" : undefined, title: fresh ? `${SECTION_LABELS[s]}: new mail` : undefined, on: {click: () => void selectSection(s)}},
-                SECTION_LABELS[s],
-                fresh ? h("span", {class: "dot", "aria-label": "new mail"}) : null,
-            );
-        }),
-    );
+    nav.hidden = many || !dots || shown.length < 2;
+    if (!nav.hidden) {
+        nav.replaceChildren(
+            ...shown.map((s) => {
+                const fresh = s !== "primary" && s !== section && dots?.[s] === true;
+                return h(
+                    "button",
+                    // A search covers the whole Inbox, so no section is marked meanwhile.
+                    {class: "section", "aria-current": !query && s === section ? "true" : undefined, title: fresh ? `${SECTION_LABELS[s]}: new mail` : undefined, on: {click: () => void selectSection(s)}},
+                    SECTION_LABELS[s],
+                    fresh ? h("span", {class: "dot", "aria-label": "new mail"}) : null,
+                );
+            }),
+        );
+    }
+    bulk.hidden = !many;
+    if (many) {
+        const ids = [...checked];
+        const trash = current?.folder === "trash";
+        const anyUnread = items.some((m) => m.unread && checked.has(m.id));
+        bulk.replaceChildren(
+            h("span", {class: "count"}, `${ids.length} selected`),
+            ...(trash
+                ? [iconButton("restore", "Restore to Inbox", () => void restore(ids)), iconButton("deleteForever", "Delete forever", () => void remove(ids))]
+                : [
+                      iconButton(anyUnread ? "markRead" : "markUnread", anyUnread ? "Mark as read" : "Mark as unread", () => void mark(ids, !anyUnread)),
+                      iconButton("star", allStarred(ids) ? "Remove stars" : "Add stars", () => void star(ids, !allStarred(ids)), `m-star ${allStarred(ids) ? "on" : ""}`),
+                      iconButton("trash", "Delete", () => void remove(ids), "m-del"),
+                  ]),
+            iconButton("close", "Clear selection", () => {
+                checked.clear();
+                renderItems();
+            }),
+        );
+    }
+    $("bar-sep").hidden = nav.hidden && bulk.hidden;
+    const all = $<HTMLInputElement>("select-all");
+    const ticked = items.filter((m) => checked.has(m.id)).length;
+    all.checked = items.length > 0 && ticked === items.length;
+    all.indeterminate = ticked > 0 && ticked < items.length;
+    all.disabled = items.length === 0;
+    all.title = all.checked ? "Clear selection" : `Select all ${items.length} messages shown${nextCursor ? " (scroll down to load more first)" : ""}`;
+    all.setAttribute("aria-label", all.title);
+};
+
+const toggleAll = (): void => {
+    const every = items.length > 0 && items.every((m) => checked.has(m.id));
+    checked.clear();
+    if (!every) for (const m of items) checked.add(m.id);
+    renderItems();
+};
+
+/** A tick box on a row: adds or removes that message; with Shift, everything from the last one ticked. */
+const tick = (m: MessageSummary, e: MouseEvent): void => {
+    const on = (e.target as HTMLInputElement).checked;
+    const a = e.shiftKey && anchorId ? items.findIndex((x) => x.id === anchorId) : -1;
+    const b = items.findIndex((x) => x.id === m.id);
+    if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) on ? checked.add(items[i]!.id) : checked.delete(items[i]!.id);
+    else if (on) checked.add(m.id);
+    else checked.delete(m.id);
+    anchorId = m.id;
+    renderItems();
 };
 
 const selectSection = async (s: SectionId): Promise<void> => {
@@ -587,6 +654,7 @@ const selectSection = async (s: SectionId): Promise<void> => {
     query = "";
     items = [];
     nextCursor = null;
+    gone.clear();
     checked.clear();
     selectedId = null;
     clearDetail();
@@ -610,7 +678,7 @@ const loadList = async (more: boolean, quiet = false): Promise<void> => {
         const cached = await invoke<ListPage | null>("mail:list", cur.accountId, folder, null, "", true, part).catch(() => null);
         if (token !== listToken) return;
         if (cached && cached.items.length) {
-            items = cached.items;
+            items = cached.items.filter((m) => !gone.has(m.id));
             nextCursor = null;
             listFromCache = true;
             renderItems();
@@ -622,7 +690,8 @@ const loadList = async (more: boolean, quiet = false): Promise<void> => {
     try {
         const page = await invoke<ListPage>("mail:list", cur.accountId, folder, more ? nextCursor : null, query, false, part, filter);
         if (token !== listToken) return;
-        items = more ? [...items, ...page.items.filter((m) => !items.some((x) => x.id === m.id))] : page.items;
+        const fresh = page.items.filter((m) => !gone.has(m.id));
+        items = more ? [...items, ...fresh.filter((m) => !items.some((x) => x.id === m.id))] : fresh;
         // Reading a message takes it out of "Unread": leave it in the list while it is open.
         if (open && !items.some((m) => m.id === open.id)) {
             const at = items.findIndex((m) => m.date < open.date);
@@ -690,8 +759,14 @@ const renderItems = (): void => {
             h(
                 "div",
                 {class: "m-acts", on: {click: (e) => e.stopPropagation()}},
-                m.folder !== "trash" ? iconButton("star", m.starred ? "Remove star (S)" : "Add star (S)", () => void star([m.id], !m.starred), `m-star ${m.starred ? "on" : ""}`) : null,
-                iconButton(m.folder === "trash" ? "deleteForever" : "trash", m.folder === "trash" ? "Delete forever" : "Delete", () => void remove([m.id]), "m-del"),
+                h("input", {type: "checkbox", class: "m-check", checked: checked.has(m.id), title: "Select", "aria-label": `Select: ${m.subject || "(no subject)"}`, on: {click: (e) => tick(m, e as MouseEvent)}}),
+                ...(m.folder === "trash"
+                    ? [iconButton("restore", "Restore to Inbox", () => void restore([m.id]), "m-restore"), iconButton("deleteForever", "Delete forever", () => void remove([m.id]), "m-del")]
+                    : [
+                          m.folder !== "drafts" ? iconButton(m.unread ? "markRead" : "markUnread", m.unread ? "Mark as read (U)" : "Mark as unread (U)", () => void mark([m.id], !m.unread), "m-read") : null,
+                          iconButton("star", m.starred ? "Remove star (S)" : "Add star (S)", () => void star([m.id], !m.starred), `m-star ${m.starred ? "on" : ""}`),
+                          iconButton("trash", "Delete", () => void remove([m.id]), "m-del"),
+                      ]),
             ),
             m.snippet ? h("div", {class: "m-snippet"}, m.snippet) : null,
         );
@@ -707,27 +782,7 @@ const renderItems = (): void => {
         rows.push(h("div", {class: "list-more"}, listFromCache ? "Updating…" : "Loading more…"));
     }
     scroller.replaceChildren(...rows);
-    renderBulk();
-};
-
-const renderBulk = (): void => {
-    const bar = $("bulk");
-    if (!bar) return;
-    bar.hidden = checked.size < 2;
-    if (bar.hidden) return;
-    const ids = [...checked];
-    const trash = current?.folder === "trash";
-    bar.replaceChildren(
-        h("span", {class: "count"}, `${ids.length} selected`),
-        iconButton("markRead", "Mark as read", () => void mark(ids, false)),
-        iconButton("markUnread", "Mark as unread", () => void mark(ids, true)),
-        ...(trash ? [iconButton("restore", "Restore", () => void restore(ids))] : [iconButton("star", allStarred(ids) ? "Remove stars" : "Add stars", () => void star(ids, !allStarred(ids)))]),
-        iconButton(trash ? "deleteForever" : "trash", trash ? "Delete forever" : "Delete", () => void remove(ids)),
-        iconButton("close", "Clear selection", () => {
-            checked.clear();
-            renderItems();
-        }),
-    );
+    renderBar();
 };
 
 const onRowClick = (m: MessageSummary, e: MouseEvent): void => {
@@ -876,7 +931,11 @@ const star = async (ids: string[], on: boolean): Promise<void> => {
 const dropFromList = (ids: string[]): void => {
     const idx = items.findIndex((m) => m.id === selectedId);
     items = items.filter((m) => !ids.includes(m.id));
-    for (const id of ids) checked.delete(id);
+    for (const id of ids) {
+        checked.delete(id);
+        gone.add(id);
+    }
+    topUpSoon();
     if (selectedId && ids.includes(selectedId)) {
         const next = items[Math.min(idx, items.length - 1)];
         selectedId = null;
@@ -884,6 +943,22 @@ const dropFromList = (ids: string[]): void => {
         if (next) void select(next.id);
     }
     renderItems();
+};
+
+/**
+ * After messages leave the list, fetch it again once: when the removing stops for a few seconds, or
+ * at once when only a few rows are left. Not after every single delete.
+ */
+const topUpSoon = (): void => {
+    if (topUpTimer) clearTimeout(topUpTimer);
+    const cur = current;
+    topUpTimer = setTimeout(
+        () => {
+            topUpTimer = null;
+            if (current === cur && !listBusy) void loadList(false, true);
+        },
+        items.length < TOP_UP_BELOW ? 300 : TOP_UP_PAUSE_MS,
+    );
 };
 
 const remove = async (ids: string[], forever = false): Promise<void> => {
@@ -996,7 +1071,7 @@ const renderDetail = (d: MessageDetail): void => {
         "div",
         {class: "reader-meta"},
         h("span", {class: "k"}, "From"),
-        h("span", {class: "v"}, sender ? h("span", null, h("span", {class: "from-name"}, sender.name || sender.address), sender.name ? h("span", {class: "addr"}, ` <${sender.address}>`) : null) : "(unknown sender)"),
+        h("span", {class: "v from"}, sender ? h("span", null, h("span", {class: "from-name"}, sender.name || sender.address), sender.name ? h("span", {class: "addr"}, ` <${sender.address}>`) : null) : "(unknown sender)"),
         h("span", {class: "date", title: fullDate(d.date)}, fullDate(d.date)),
         ...addrLine("To", d.to),
         ...addrLine("Cc", d.cc),
@@ -1128,7 +1203,7 @@ const applyCounts = (p: {counts: Record<string, AllFolderCounts>; sections: Reco
     counts = p.counts ?? {};
     sections = p.sections ?? {};
     webUnread = p.web ?? {};
-    renderSections();
+    renderBar();
     renderSidebar();
     updateTitle();
     renderBadge(totalUnread());
@@ -1162,6 +1237,22 @@ const applyAccounts = (list: AccountInfo[]): void => {
 const onChanged = (e: ChangedEvent): void => {
     if (!current?.folder || current.accountId !== e.accountId) return;
     if (e.folder && e.folder !== current.folder) return;
+    // Marked, starred or removed (here or in a message window): change just those rows.
+    if (e.updated) {
+        const u = e.updated;
+        for (const m of items) {
+            if (!u.ids.includes(m.id)) continue;
+            if (u.unread !== undefined) m.unread = u.unread;
+            if (u.starred !== undefined) m.starred = u.starred;
+        }
+        if (detail && u.ids.includes(detail.id) && u.unread !== undefined) detail.unread = u.unread;
+        return renderItems();
+    }
+    if (e.removed) {
+        const here = e.removed.filter((id) => items.some((m) => m.id === id));
+        if (here.length) dropFromList(here);
+        return;
+    }
     if (query) return;
     void loadList(false, true);
 };
@@ -1188,6 +1279,8 @@ b.on("mail:select", (p) => {
     const r = p as SelectRequest;
     if (account(r.accountId)) void selectFolder(r.accountId, r.folder);
 });
+
+showLinkHints(() => ($("mail").hidden || $("mail").classList.contains("web-mode") ? null : $("col-reader")));
 
 document.addEventListener("keydown", (e) => {
     if (e.key === "F5") {

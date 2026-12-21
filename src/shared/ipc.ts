@@ -61,7 +61,7 @@ export const INVOKE_CHANNELS = [
 ] as const;
 export type InvokeChannel = (typeof INVOKE_CHANNELS)[number];
 
-export const EVENT_CHANNELS = ["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed"] as const;
+export const EVENT_CHANNELS = ["shell:state", "shell:theme", "shell:toast", "mail:accounts", "mail:counts", "mail:changed", "mail:select", "web:unread", "compose:command", "attachment:closed", "link:hover"] as const;
 export type EventChannel = (typeof EVENT_CHANNELS)[number];
 
 export const APP_ACTIONS = [
@@ -126,6 +126,10 @@ export interface SelectRequest {
 export interface ChangedEvent {
     accountId: string;
     folder: "inbox" | "sent" | "drafts" | "starred" | "trash" | null;
+    /** These messages left the folder: drop them from the list without reloading it. */
+    removed?: string[];
+    /** These messages were marked or starred: change them in the list without reloading it. */
+    updated?: {ids: string[]; unread?: boolean; starred?: boolean};
 }
 
 export interface StorageBreakdown {

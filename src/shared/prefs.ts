@@ -87,6 +87,12 @@ export interface Prefs {
         headerCacheMB: number;
         autoCleanup: boolean;
     };
+    writing: {
+        /** Id from COMPOSE_FONTS for new messages, replies and forwards; "" = the recipient's mail program decides. */
+        font: string;
+        /** Size in points from COMPOSE_SIZES; 0 = the recipient's mail program decides. */
+        size: number;
+    };
     privacy: {
         spellcheck: boolean;
         /** Ids from SPELL_LANGUAGES. English is always included. */
@@ -113,6 +119,41 @@ export const SPELL_LANGUAGES = [
     {id: "de", label: "German", codes: ["de"]},
 ];
 export const SYNC_INTERVALS = [1, 2, 5, 15] as const;
+
+export interface ComposeFont {
+    id: string;
+    label: string;
+    /** What sent mail asks for, with look-alikes for recipients who lack the font. Single quotes: it goes into a style attribute. */
+    stack: string;
+    /** Comes with Central Station, so it always shows while writing. */
+    bundled?: boolean;
+    /** Has no Russian letters: those show in a fallback font. */
+    noCyrillic?: boolean;
+}
+
+/** Fonts offered when writing. Others than the bundled ones are offered only when installed on the computer. */
+export const COMPOSE_FONTS: ComposeFont[] = [
+    {id: "inter", label: "Inter", stack: "Inter, Arial, sans-serif", bundled: true},
+    {id: "albert-sans", label: "Albert Sans", stack: "'Albert Sans', Arial, sans-serif", bundled: true, noCyrillic: true},
+    {id: "hanken-grotesk", label: "Hanken Grotesk", stack: "'Hanken Grotesk', Arial, sans-serif", bundled: true, noCyrillic: true},
+    {id: "aptos", label: "Aptos", stack: "Aptos, Calibri, Arial, sans-serif"},
+    {id: "calibri", label: "Calibri", stack: "Calibri, Carlito, Arial, sans-serif"},
+    {id: "arial", label: "Arial", stack: "Arial, Helvetica, 'Liberation Sans', sans-serif"},
+    {id: "segoe-ui", label: "Segoe UI", stack: "'Segoe UI', Arial, sans-serif"},
+    {id: "verdana", label: "Verdana", stack: "Verdana, Geneva, sans-serif"},
+    {id: "tahoma", label: "Tahoma", stack: "Tahoma, Verdana, sans-serif"},
+    {id: "trebuchet", label: "Trebuchet MS", stack: "'Trebuchet MS', Arial, sans-serif"},
+    {id: "noto-sans", label: "Noto Sans", stack: "'Noto Sans', Arial, sans-serif"},
+    {id: "dejavu-sans", label: "DejaVu Sans", stack: "'DejaVu Sans', Verdana, sans-serif"},
+    {id: "liberation-sans", label: "Liberation Sans", stack: "'Liberation Sans', Arial, sans-serif"},
+    {id: "georgia", label: "Georgia", stack: "Georgia, 'Times New Roman', serif"},
+    {id: "cambria", label: "Cambria", stack: "Cambria, Georgia, serif"},
+    {id: "times", label: "Times New Roman", stack: "'Times New Roman', Times, 'Liberation Serif', serif"},
+    {id: "courier", label: "Courier New", stack: "'Courier New', Courier, 'Liberation Mono', monospace"},
+];
+/** Text sizes in points, as in most mail programs. */
+export const COMPOSE_SIZES = [9, 10, 11, 12, 14, 16, 18, 24] as const;
+export const composeFont = (id: string): ComposeFont | undefined => COMPOSE_FONTS.find((f) => f.id === id);
 
 export const defaultPrefs = (): Prefs => ({
     version: 1,
@@ -169,6 +210,10 @@ export const defaultPrefs = (): Prefs => ({
         allowanceMB: 100,
         headerCacheMB: 50,
         autoCleanup: true,
+    },
+    writing: {
+        font: "",
+        size: 0,
     },
     privacy: {
         spellcheck: true,
@@ -228,6 +273,7 @@ export const sanitizePrefs = (input: unknown): Prefs => {
     const u = section(root["updates"]);
     const dl = section(root["downloads"]);
     const st = section(root["storage"]);
+    const wr = section(root["writing"]);
     const p = section(root["privacy"]);
     const w = section(root["window"]);
 
@@ -290,6 +336,10 @@ export const sanitizePrefs = (input: unknown): Prefs => {
             allowanceMB: allowance,
             headerCacheMB: Math.round(num(st["headerCacheMB"], d.storage.headerCacheMB, 5, Math.max(5, Math.floor(allowance / 2)))),
             autoCleanup: bool(st["autoCleanup"], d.storage.autoCleanup),
+        },
+        writing: {
+            font: typeof wr["font"] === "string" && composeFont(wr["font"]) ? wr["font"] : "",
+            size: (COMPOSE_SIZES as readonly number[]).includes(wr["size"] as number) ? (wr["size"] as number) : 0,
         },
         privacy: {
             spellcheck: bool(p["spellcheck"], d.privacy.spellcheck),

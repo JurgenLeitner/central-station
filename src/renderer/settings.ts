@@ -2,10 +2,10 @@
 
 import type {AppInfo, SettingsSection, ShortcutKind, ShortcutStatus, StorageClearKind, StorageReport} from "../shared/ipc.js";
 import {WEB_SERVICE_NAMES, type AccountInfo} from "../shared/mail.js";
-import {HEADER_CACHE_PRESETS_MB, SPELL_LANGUAGES, STORAGE_ALLOWANCE_PRESETS_MB, SYNC_INTERVALS, type Prefs} from "../shared/prefs.js";
+import {COMPOSE_SIZES, HEADER_CACHE_PRESETS_MB, SPELL_LANGUAGES, STORAGE_ALLOWANCE_PRESETS_MB, SYNC_INTERVALS, composeFont, type Prefs} from "../shared/prefs.js";
 import {ACCENT_PRESETS, THEMES, THEME_IDS, type ThemeId} from "../shared/themes.js";
 import {platformKeys} from "../shared/keys.js";
-import {action, errorText, formatBytes, h, icon, invoke, modal} from "./dom.js";
+import {action, availableFonts, errorText, fontLabel, formatBytes, h, icon, invoke, modal} from "./dom.js";
 import {AddAccountPanel, gmailSteps} from "./add-account.js";
 import type {IconName} from "./icons.js";
 
@@ -384,7 +384,7 @@ export class SettingsPanel {
         const r = this.prefs.reading;
         const trusted = r.trustedSenders;
         return [
-            ...this.header("Reading", "How messages are shown in the preview column and in message windows."),
+            ...this.header("Reading", "How messages are shown in the preview column and in message windows, and how new ones are written."),
             this.group(
                 null,
                 this.row(
@@ -399,6 +399,7 @@ export class SettingsPanel {
                 ),
                 this.row("Dates in the message list", "Show only the date, without “Yesterday” or the day of the week. Today's messages keep their time.", this.toggle("actual-dates", r.actualDates, (v) => void this.set({reading: {actualDates: v}}))),
             ),
+            this.writingGroup(),
             this.group(
                 "Senders whose pictures always load",
                 ...(trusted.length
@@ -427,6 +428,27 @@ export class SettingsPanel {
         ];
     }
 
+    private writingGroup(): HTMLElement {
+        const w = this.prefs.writing;
+        const fonts = availableFonts();
+        const select = (key: string, options: Array<[string, string]>, current: string, onChange: (v: string) => void): HTMLElement => {
+            const el = h("select", {class: "text-input", "data-key": key}, ...options.map(([v, label]) => h("option", {value: v}, label))) as HTMLSelectElement;
+            el.value = current;
+            el.addEventListener("change", () => onChange(el.value));
+            return el;
+        };
+        const kept = w.font && !fonts.some((f) => f.id === w.font) ? composeFont(w.font) : undefined;
+        return this.group(
+            "Writing",
+            this.row(
+                "Font",
+                `For new messages, replies and forwards, and sent with them. Recipients see it if they have it, otherwise a similar font. Inter, Albert Sans and Hanken Grotesk come with Central Station; Albert Sans and Hanken Grotesk have no Russian letters.${fonts.some((f) => f.id === "aptos") ? "" : " Aptos is not offered: it is not installed on this computer as a normal font (Office keeps its own copy)."} The font of one message, or of selected text, can be changed while writing.`,
+                select("compose-font", [["", "Default (the recipient's choice)"], ...fonts.map((f): [string, string] => [f.id, fontLabel(f)]), ...(kept ? [[kept.id, kept.label] as [string, string]] : [])], w.font, (v) => void this.set({writing: {font: v}})),
+            ),
+            this.row("Text size", null, select("compose-size", [["0", "Default"], ...COMPOSE_SIZES.map((n): [string, string] => [String(n), `${n} pt`])], String(w.size), (v) => void this.set({writing: {size: Number(v)}}))),
+        );
+    }
+
     private notifications(): Node[] {
         const n = this.prefs.notifications;
         return [
@@ -437,7 +459,7 @@ export class SettingsPanel {
                 this.row("Show sender and subject", "Off: notifications only say which account has new mail, which is more private on a shared screen.", this.toggle("notif-details", n.showDetails, (v) => void this.set({notifications: {showDetails: v}}), !n.enabled)),
                 this.row("Unread badge", "Show the total number of unread inbox messages on the taskbar or launcher icon and in the tray.", this.toggle("badge", n.unreadBadge, (v) => void this.set({notifications: {unreadBadge: v}}))),
             ),
-            this.note("To keep receiving notifications with the window closed, turn on “Keep running in the tray when closed” under Window & startup."),
+            this.note("To keep receiving notifications with the window closed, turn on “Keep running when closed” under Window & startup."),
         ];
     }
 
@@ -449,14 +471,24 @@ export class SettingsPanel {
             this.group(
                 "Tray",
                 this.row("Show tray icon", "Quick access to Central Station from the system tray.", this.toggle("tray", t.enabled, (v) => void this.set({tray: {enabled: v}}))),
-                this.row("Keep running in the tray when closed", "Closing the window hides it instead of quitting, so new mail is still noticed.", this.toggle("close-tray", t.closeToTray, (v) => void this.set({tray: {closeToTray: v}}), !t.enabled)),
-                this.row("Minimise to the tray", "Minimising hides the window from the taskbar. Click the tray icon to bring it back.", this.toggle("min-tray", t.minimizeToTray, (v) => void this.set({tray: {minimizeToTray: v}}), !t.enabled)),
+                this.row(
+                    "Keep running when closed",
+                    linux
+                        ? "Closing the window hides it in the tray instead of quitting, so new mail is still noticed. Quit from the tray icon's menu."
+                        : "Closing the window minimises it instead of quitting, so new mail is still noticed. Its taskbar icon stays, with the line that shows it is running. Quit from the tray icon's menu.",
+                    this.toggle("close-tray", t.closeToTray, (v) => void this.set({tray: {closeToTray: v}}), !t.enabled),
+                ),
+                ...(linux ? [this.row("Minimise to the tray", "Minimising hides the window. Click the tray icon to bring it back.", this.toggle("min-tray", t.minimizeToTray, (v) => void this.set({tray: {minimizeToTray: v}}), !t.enabled))] : []),
             ),
             this.shortcutsGroup(),
             this.group(
                 "Startup",
                 this.row("Launch at login", this.info.packaged ? "Start Central Station when you sign in to your computer." : "Available in the installed app only.", this.toggle("login", this.prefs.startup.launchAtLogin, (v) => void this.set({startup: {launchAtLogin: v}}), !this.info.packaged)),
-                this.row("Start hidden in the tray", "When launched at login, start minimised to the tray.", this.toggle("start-min", t.startMinimized, (v) => void this.set({tray: {startMinimized: v}}), !t.enabled)),
+                this.row(
+                    linux ? "Start hidden in the tray" : "Start minimised",
+                    linux ? "When launched at login, start hidden in the tray." : "When launched at login, start minimised on the taskbar.",
+                    this.toggle("start-min", t.startMinimized, (v) => void this.set({tray: {startMinimized: v}}), !t.enabled),
+                ),
             ),
             linux
                 ? this.group(
