@@ -192,7 +192,7 @@ try {
         await m.locator('input[type="password"]').fill("");
         await shell.screenshot({path: path.join(out, "add-gmail.png")});
         await m.locator("[role=radio]", {hasText: "Advanced"}).click();
-        await m.locator(".btn", {hasText: "Open Google Cloud"}).waitFor();
+        await m.locator(".btn", {hasText: "Create project"}).waitFor();
         await shell.screenshot({path: path.join(out, "add-gmail-advanced.png")});
         await m.locator(".btn.primary", {hasText: "Continue with Google"}).click();
         await m.locator(".form-error").waitFor();

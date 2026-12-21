@@ -630,6 +630,8 @@ textarea.text-input { height: auto; min-height: 90px; padding: 8px 10px; resize:
 .guide li::before { content: counter(step); flex: 0 0 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--c-weak); font-size: var(--fs-sm); font-weight: 620; }
 .guide li > div { padding-top: 1px; min-width: 0; }
 .guide .btn { display: flex; margin-top: var(--s-2); }
+.guide .btn-row { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-2); }
+.guide .btn-row .btn { margin-top: 0; }
 .more { margin-bottom: var(--s-3); }
 .more summary { cursor: pointer; margin-bottom: var(--s-2); }
 .field.check { flex-direction: row; align-items: center; gap: var(--s-2); }

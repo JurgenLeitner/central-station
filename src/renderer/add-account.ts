@@ -20,6 +20,9 @@ const field = (label: string, input: HTMLElement): HTMLElement => h("label", {cl
 
 const textInput = (props: Record<string, unknown> = {}): HTMLInputElement => h("input", {class: "text-input", autocomplete: "off", spellcheck: "false", ...props});
 
+const CLOUD = "https://console.cloud.google.com";
+/** A row of buttons that open pages in the browser. */
+const links = (...items: [string, string][]): HTMLElement => h("div", {class: "btn-row"}, ...items.map(([label, url]) => linkButton(label, url)));
 const stepList = (...steps: Step[]): HTMLElement => h("ol", {class: "guide"}, ...steps.map((s) => h("li", null, h("div", null, ...s))));
 
 /** How to get a Gmail app password. Also shown when an account needs a new sign-in. */
@@ -190,10 +193,14 @@ export class AddAccountPanel {
             null,
             h("p", null, "For when you don't want an app password, or can't have one. You sign in on Google's own page, through a free Google Cloud project that belongs to you. Setting it up is more work, but you only do it once."),
             stepList(
-                ["Create a project in Google Cloud and enable the Gmail API.", h("button", {class: "btn", type: "button", on: {click: () => void action("open-google-console")}}, icon("external"), "Open Google Cloud")],
-                ["In Google Auth Platform choose External, add your Gmail address as a test user and add the scope https://mail.google.com/."],
-                ["Publish the app (In production). Otherwise Google signs you out every 7 days."],
-                ["Create a client of type Desktop app and paste its ID and secret below.", linkButton("Detailed guide", GOOGLE_GUIDE_URL)],
+                ["Sign in to Google Cloud and create a project. Any name works, for example Central Station. Already have one? Pick it in the project list at the top of the page instead.", links(["Create project", `${CLOUD}/projectcreate`])],
+                ["Turn on the Gmail API: check that your project's name shows at the top, then press Enable.", links(["Gmail API", `${CLOUD}/apis/library/gmail.googleapis.com`])],
+                [
+                    "Set up Google's sign-in screen. If Google shows Get started, press it first. Branding: an app name and your e-mail. Audience: External, and add your Gmail address as a test user. Data access: Add or remove scopes, then add https://mail.google.com/.",
+                    links(["Branding", `${CLOUD}/auth/branding`], ["Audience", `${CLOUD}/auth/audience`], ["Data access", `${CLOUD}/auth/scopes`]),
+                ],
+                ["On the Audience page, press Publish app. Otherwise Google signs you out every 7 days.", links(["Audience", `${CLOUD}/auth/audience`])],
+                ["Create a client: type Desktop app, any name. Paste its Client ID and Client secret below.", links(["Create client", `${CLOUD}/auth/clients/create`], ["Detailed guide", GOOGLE_GUIDE_URL])],
             ),
             field("Client ID", id),
             field("Client secret", secret),

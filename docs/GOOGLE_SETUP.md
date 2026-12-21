@@ -26,34 +26,45 @@ The servers and folders are set automatically. Repeat this for each Gmail accoun
 
 This is optional. Instead of an app password, Central Station can use Google's sign-in page and the Gmail API. Google only allows that with an OAuth client, and Central Station deliberately ships without one, so you need your own free Google Cloud project. You do this once; the same client works for every Gmail account.
 
-### 1. Create a project and turn on the Gmail API
+Each step has a direct link. The links open the page for the project selected at the top of Google Cloud, so check its name there before you change anything.
 
-1. Open [Google Cloud Console](https://console.cloud.google.com/) and sign in with any Google account.
-2. Create a new project (top bar, project picker, New project). Any name works, for example "Central Station".
-3. Open **APIs & Services > Library**, search for **Gmail API** and press **Enable**.
+### 1. Create a project
 
-### 2. Configure the Google Auth Platform
+1. Open [New project](https://console.cloud.google.com/projectcreate) and sign in with any Google account.
+2. Give it any name, for example "Central Station", and press **Create**.
+3. When it is ready, make sure it is the selected project: its name shows at the top left, next to the Google Cloud logo. To switch, click that name and pick the project.
 
-Open **Google Auth Platform** (APIs & Services > OAuth consent screen leads there too).
+Already have a project? Skip this and select that one instead.
 
-1. **Branding**: app name (for example "Central Station"), your support e-mail and a developer contact e-mail. Save.
-2. **Audience**: user type **External**. Add every Gmail address you will use as a **test user**.
-3. **Data access**: add the scope `https://mail.google.com/` (needed to delete messages for good and to empty Trash).
+### 2. Turn on the Gmail API
 
-### 3. Create the client
+1. Open the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com) page.
+2. Check the project name at the top, then press the blue **Enable** button. If it says **Manage**, it is on already.
 
-1. **Clients > Create client**.
-2. Application type: **Desktop app**. Name it anything.
-3. Copy the **Client ID** and **Client secret**.
+Without the link: menu ☰ (top left) > **APIs & Services** > **Library**, search for **Gmail API** and open it.
+
+### 3. Set up Google's sign-in screen
+
+This is the **Google Auth Platform**. Without the links: menu ☰ > **APIs & Services** > **OAuth consent screen** leads to the same place. If Google shows **Get started** instead of these pages, press it and fill in the same details; the wizard asks for them in this order.
+
+1. [Branding](https://console.cloud.google.com/auth/branding): app name (for example "Central Station"), your support e-mail and a developer contact e-mail. Save.
+2. [Audience](https://console.cloud.google.com/auth/audience): user type **External**. Under **Test users** press **Add users** and add every Gmail address you will use.
+3. [Data access](https://console.cloud.google.com/auth/scopes): press **Add or remove scopes**, paste `https://mail.google.com/` into **Manually add scopes**, press **Add to table**, then **Update** and **Save**. This scope lets Central Station delete messages for good and empty Trash.
+
+### 4. Create the client
+
+1. Open [Create client](https://console.cloud.google.com/auth/clients/create).
+2. Application type: **Desktop app**. Name it anything. Press **Create**.
+3. Copy the **Client ID** and **Client secret**. You can see them again later under [Clients](https://console.cloud.google.com/auth/clients).
 
 In Central Station: **Add account > Gmail > Advanced (Google sign-in)** and paste both. They are stored encrypted on your computer. You can change or remove them in the same place.
 
-### 4. Add the account
+### 5. Add the account
 
 Press **Continue with Google**. Your browser opens Google's sign-in page; choose the account and allow access. On first sign-in Google shows a "Google hasn't verified this app" screen: choose **Advanced > Go to Central Station (unsafe)**. It is your own app. An account already added with an app password must be removed first.
 
-### 5. Keep sign-ins from expiring
+### 6. Keep sign-ins from expiring
 
-While the Google app is in **Testing**, Google ends every sign-in after 7 days and Central Station asks you to sign in again. To avoid that, go to **Audience** and press **Publish app** (status **In production**). Google may keep that button greyed out until more of the **Branding** page is filled in. You do not need Google's verification for personal use. An unverified app can be used by up to 100 Google accounts.
+While the Google app is in **Testing**, Google ends every sign-in after 7 days and Central Station asks you to sign in again. To avoid that, open [Audience](https://console.cloud.google.com/auth/audience) and press **Publish app** (status **In production**). Google may keep that button greyed out until more of the **Branding** page is filled in. You do not need Google's verification for personal use. An unverified app can be used by up to 100 Google accounts.
 
 To remove access completely, remove the account in Central Station and, if you like, remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
